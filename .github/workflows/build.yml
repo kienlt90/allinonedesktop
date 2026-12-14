@@ -1,6 +1,9 @@
 name: Build AllinOne (Windows + macOS)
 
 on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
   workflow_dispatch:
     inputs:
       build_windows:
@@ -19,10 +22,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     name: AllinOne Windows (x64 Setup.exe + .zip)
-    if: inputs.build_windows
+    if: github.event_name == 'push' || inputs.build_windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -135,7 +142,7 @@ jobs:
 
   macos-arm64:
     name: macOS (Apple Silicon arm64)
-    if: inputs.build_macos_arm64
+    if: github.event_name == 'push' || inputs.build_macos_arm64
     runs-on: macos-15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
