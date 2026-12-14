@@ -157,6 +157,8 @@ pub struct ShellSettings {
     pub followup_name_patterns: Vec<String>,
     /// Chỉ nhắc trong giờ hành chính (Thứ 2–Thứ 6, 7:00–18:00 giờ máy).
     pub followup_office_hours: bool,
+    /// AllinOne · Mẫu trả lời nhanh gõ `/` trong ô soạn tin (có biến {đơn vị}, {ngày}, {giờ}…).
+    pub chat_templates: Vec<String>,
 }
 
 pub fn default_urgent_keywords() -> Vec<String> {
@@ -170,6 +172,19 @@ pub fn default_urgent_excludes() -> Vec<String> {
     ["xin lỗi", "lỗi lầm"].iter().map(|s| s.to_string()).collect()
 }
 
+pub fn default_chat_templates() -> Vec<String> {
+    [
+        "Dạ em chào {buổi} anh/chị {đơn vị}, em đã nhận yêu cầu và đang kiểm tra ạ.",
+        "Dạ em đã xử lý xong lúc {giờ} ngày {ngày}, anh/chị kiểm tra lại giúp em ạ.",
+        "Anh/chị vui lòng chụp màn hình lỗi và gửi giúp em mã BN / mã phiếu để em kiểm tra ạ.",
+        "Dạ yêu cầu này em đã chuyển DMS cho bộ phận chuyên môn, có kết quả em báo lại ngay ạ.",
+        "Anh/chị đăng xuất rồi đăng nhập lại, xoá bộ nhớ đệm trình duyệt (Ctrl+Shift+Del) và thử lại giúp em ạ.",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect()
+}
+
 pub fn default_followup_patterns() -> Vec<String> {
     ["BV", "Bệnh viện", "TTYT", "Trung tâm Y tế", "PKĐK", "Phòng khám"]
         .iter()
@@ -179,10 +194,14 @@ pub fn default_followup_patterns() -> Vec<String> {
 
 /// Chuẩn hoá một danh sách cụm từ do người dùng nhập: bỏ trống, cắt 60 ký tự, bỏ trùng, tối đa `max`.
 fn clean_phrase_list(v: &serde_json::Value, max: usize) -> Option<Vec<String>> {
+    clean_phrase_list_n(v, max, 60)
+}
+
+fn clean_phrase_list_n(v: &serde_json::Value, max: usize, max_chars: usize) -> Option<Vec<String>> {
     let arr = v.as_array()?;
     let mut out: Vec<String> = Vec::new();
     for x in arr.iter().filter_map(|x| x.as_str()) {
-        let t: String = x.trim().chars().take(60).collect();
+        let t: String = x.trim().chars().take(max_chars).collect();
         if t.is_empty() || out.iter().any(|o| o.to_lowercase() == t.to_lowercase()) {
             continue;
         }
@@ -240,6 +259,7 @@ impl Default for ShellSettings {
             followup_minutes: 15,
             followup_name_patterns: default_followup_patterns(),
             followup_office_hours: true,
+            chat_templates: default_chat_templates(),
         }
     }
 }
@@ -365,6 +385,11 @@ impl ShellSettings {
                 "urgent_excludes" => {
                     if let Some(list) = clean_phrase_list(v, 30) {
                         out.urgent_excludes = list;
+                    }
+                }
+                "chat_templates" => {
+                    if let Some(list) = clean_phrase_list_n(v, 40, 500) {
+                        out.chat_templates = list;
                     }
                 }
                 "followup_name_patterns" => {
@@ -966,11 +991,12 @@ mod tests {
             followup_minutes: 15,
             followup_name_patterns: default_followup_patterns(),
             followup_office_hours: true,
+            chat_templates: default_chat_templates(),
         };
         let json = serde_json::to_string(&s).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let obj = v.as_object().unwrap();
-        assert_eq!(obj.len(), 32);
+        assert_eq!(obj.len(), 33);
         assert_eq!(v["followup_minutes"], 15);
         assert_eq!(v["urgent_keywords"][0], "lỗi");
         assert_eq!(v["allow_unencrypted_storage"], false);

@@ -286,6 +286,227 @@ fn tick() {
     super::sound::play_notification_sound();
 }
 
+// ---------------------------------------------------------------------------
+// 3. Mẫu trả lời nhanh (gõ `/` trong ô soạn tin)
+// ---------------------------------------------------------------------------
+
+/// Đoạn `/query` ở cuối bản nháp: `/` đứng đầu hoặc sau khoảng trắng, query ≤ 30 ký tự, không
+/// xuống dòng, không bắt đầu bằng `-` (mã biểu cảm Zalo `/-heart`) và không chứa `/` (đường dẫn).
+pub fn trailing_template_query(draft: &str) -> Option<(usize, &str)> {
+    let slash = draft.rfind('/')?;
+    if slash > 0 {
+        let prev = draft[..slash].chars().last()?;
+        if !prev.is_whitespace() {
+            return None;
+        }
+    }
+    let q = &draft[slash + 1..];
+    if q.contains('\n') || q.starts_with('-') || q.chars().count() > 30 {
+        return None;
+    }
+    Some((slash, q))
+}
+
+/// Chỉ số các mẫu khớp truy vấn (rỗng = tất cả), giữ thứ tự cài đặt.
+pub fn match_templates(templates: &[String], q: &str) -> Vec<usize> {
+    let nq = norm(q);
+    templates
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| !t.trim().is_empty() && (nq.is_empty() || norm(t).contains(&nq)))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Giá trị điền vào biến của mẫu.
+#[derive(Clone, Debug, Default)]
+pub struct TemplateVars {
+    /// Tên hội thoại (nhóm bệnh viện / người nhận).
+    pub don_vi: String,
+    /// Người gửi tin gần nhất (không phải mình) trong hội thoại.
+    pub nguoi_gui: String,
+    /// dd/mm/yyyy
+    pub ngay: String,
+    /// HH:MM
+    pub gio: String,
+    /// sáng / trưa / chiều / tối
+    pub buoi: String,
+}
+
+impl TemplateVars {
+    pub fn now(don_vi: &str, nguoi_gui: &str) -> Self {
+        let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| {
+            time::OffsetDateTime::now_utc()
+                .to_offset(time::UtcOffset::from_hms(7, 0, 0).unwrap_or(time::UtcOffset::UTC))
+        });
+        let h = now.hour();
+        let buoi = match h {
+            5..=10 => "sáng",
+            11..=12 => "trưa",
+            13..=17 => "chiều",
+            _ => "tối",
+        };
+        Self {
+            don_vi: don_vi.trim().to_string(),
+            nguoi_gui: nguoi_gui.trim().to_string(),
+            ngay: format!("{:02}/{:02}/{}", now.day(), u8::from(now.month()), now.year()),
+            gio: format!("{:02}:{:02}", h, now.minute()),
+            buoi: buoi.to_string(),
+        }
+    }
+}
+
+/// Thay các biến `{đơn vị}`, `{người gửi}`, `{ngày}`, `{giờ}`, `{buổi}` (không phân biệt hoa
+/// thường; nhận cả dạng không dấu `{don vi}`, `{ngay}`…). Biến lạ giữ nguyên.
+pub fn expand_template(tpl: &str, v: &TemplateVars) -> String {
+    let mut out = String::with_capacity(tpl.len() + 32);
+    let mut rest = tpl;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let key = norm(&after[..close]);
+        let val = match key.as_str() {
+            "đơn vị" | "don vi" | "donvi" | "bệnh viện" | "benh vien" => Some(&v.don_vi),
+            "người gửi" | "nguoi gui" | "tên" | "ten" => Some(&v.nguoi_gui),
+            "ngày" | "ngay" => Some(&v.ngay),
+            "giờ" | "gio" => Some(&v.gio),
+            "buổi" | "buoi" => Some(&v.buoi),
+            _ => None,
+        };
+        match val {
+            Some(x) if !x.is_empty() => out.push_str(x),
+            Some(_) => {}
+            None => out.push_str(&rest[open..open + 1 + close + 1]),
+        }
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+// ---------------------------------------------------------------------------
+// 4. Thống kê cá nhân: số yêu cầu & thời gian phản hồi
+// ---------------------------------------------------------------------------
+
+/// Phản hồi chậm hơn ngưỡng này vẫn tính "đã trả lời" nhưng không đưa vào thời gian trung bình
+/// (tránh một yêu cầu bỏ quên qua cuối tuần làm méo số liệu).
+pub const STATS_MAX_RESP_MS: i64 = 48 * 60 * 60 * 1000;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StatBucket {
+    pub key: String,
+    pub requests: u32,
+    pub answered: u32,
+    /// Số phản hồi được tính vào trung bình (≤ 48 giờ).
+    pub timed: u32,
+    pub total_resp_ms: i64,
+}
+
+impl StatBucket {
+    pub fn avg_resp_ms(&self) -> Option<i64> {
+        (self.timed > 0).then(|| self.total_resp_ms / i64::from(self.timed))
+    }
+}
+
+fn local_offset() -> time::UtcOffset {
+    time::UtcOffset::current_local_offset()
+        .unwrap_or_else(|_| time::UtcOffset::from_hms(7, 0, 0).unwrap_or(time::UtcOffset::UTC))
+}
+
+/// Khoá kỳ: tuần ISO `2026-W50` hoặc tháng `2026-12`.
+pub fn period_key(ts_ms: i64, by_month: bool, off: time::UtcOffset) -> String {
+    let Ok(dt) = time::OffsetDateTime::from_unix_timestamp(ts_ms.div_euclid(1000)) else {
+        return String::from("?");
+    };
+    let d = dt.to_offset(off).date();
+    if by_month {
+        format!("{}-{:02}", d.year(), u8::from(d.month()))
+    } else {
+        let (y, w, _) = d.to_iso_week_date();
+        format!("{y}-W{w:02}")
+    }
+}
+
+/// Tính thống kê từ các dòng (thread_id, là tin của mình, ts) đã sắp theo hội thoại rồi thời gian.
+///
+/// Một **yêu cầu** bắt đầu từ tin của người khác khi đang không chờ; các tin tiếp theo của họ gộp
+/// vào cùng yêu cầu. Tin đầu tiên của mình sau đó là **phản hồi** (thời gian = chênh lệch).
+/// Trả về (theo hội thoại, theo kỳ) — kỳ sắp tăng dần, hội thoại sắp giảm dần theo số yêu cầu.
+pub fn compute_stats(
+    rows: &[(String, bool, i64)],
+    include: impl Fn(&str) -> bool,
+    by_month: bool,
+) -> (Vec<StatBucket>, Vec<StatBucket>) {
+    compute_stats_with_offset(rows, include, by_month, local_offset())
+}
+
+pub fn compute_stats_with_offset(
+    rows: &[(String, bool, i64)],
+    include: impl Fn(&str) -> bool,
+    by_month: bool,
+    off: time::UtcOffset,
+) -> (Vec<StatBucket>, Vec<StatBucket>) {
+    let mut threads: HashMap<String, StatBucket> = HashMap::new();
+    let mut periods: HashMap<String, StatBucket> = HashMap::new();
+    let mut cur_tid: Option<&str> = None;
+    let mut pending: Option<i64> = None;
+    for (tid, mine, ts) in rows {
+        if cur_tid != Some(tid.as_str()) {
+            cur_tid = Some(tid.as_str());
+            pending = None;
+        }
+        if !include(tid) {
+            continue;
+        }
+        if !*mine {
+            if pending.is_none() {
+                pending = Some(*ts);
+                let pk = period_key(*ts, by_month, off);
+                threads.entry(tid.clone()).or_insert_with(|| StatBucket { key: tid.clone(), ..Default::default() }).requests += 1;
+                periods.entry(pk.clone()).or_insert_with(|| StatBucket { key: pk, ..Default::default() }).requests += 1;
+            }
+        } else if let Some(start) = pending.take() {
+            let resp = ts.saturating_sub(start).max(0);
+            let pk = period_key(start, by_month, off);
+            for b in [
+                threads.entry(tid.clone()).or_insert_with(|| StatBucket { key: tid.clone(), ..Default::default() }),
+                periods.entry(pk.clone()).or_insert_with(|| StatBucket { key: pk.clone(), ..Default::default() }),
+            ] {
+                b.answered += 1;
+                if resp <= STATS_MAX_RESP_MS {
+                    b.timed += 1;
+                    b.total_resp_ms += resp;
+                }
+            }
+        }
+    }
+    let mut t: Vec<StatBucket> = threads.into_values().collect();
+    t.sort_by(|a, b| b.requests.cmp(&a.requests).then_with(|| a.key.cmp(&b.key)));
+    let mut p: Vec<StatBucket> = periods.into_values().collect();
+    p.sort_by(|a, b| a.key.cmp(&b.key));
+    (t, p)
+}
+
+/// "12 phút", "1 giờ 05", "2 ngày 3 giờ"
+pub fn fmt_duration_vi(ms: i64) -> String {
+    let m = (ms / 60_000).max(0);
+    if m < 1 {
+        return "< 1 phút".into();
+    }
+    if m < 60 {
+        return format!("{m} phút");
+    }
+    let h = m / 60;
+    if h < 24 {
+        return format!("{h} giờ {:02}", m % 60);
+    }
+    format!("{} ngày {} giờ", h / 24, h % 24)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,5 +588,57 @@ mod tests {
         cfg.followup_enabled = false;
         t.on_message(&cfg, "g4", "BV C", true, false, "A", "x", now, now);
         assert_eq!(t.len(), 0);
+    }
+
+    #[test]
+    fn template_trigger_detects_slash_but_not_urls_or_emoticons() {
+        assert_eq!(trailing_template_query("/"), Some((0, "")));
+        assert_eq!(trailing_template_query("Dạ /xử lý"), Some((3, "xử lý")));
+        assert_eq!(trailing_template_query("https://a.vn/b"), None);
+        assert_eq!(trailing_template_query("/-heart"), None);
+        assert_eq!(trailing_template_query("1/2"), None);
+    }
+
+    #[test]
+    fn templates_filter_and_expand_variables() {
+        let tpls = s(&["Dạ em đã nhận yêu cầu của {đơn vị}", "Xong lúc {giờ} ngày {Ngay}", ""]);
+        assert_eq!(match_templates(&tpls, ""), vec![0, 1]);
+        assert_eq!(match_templates(&tpls, "NHẬN"), vec![0]);
+        let v = TemplateVars {
+            don_vi: "BV Mỹ Phước".into(),
+            nguoi_gui: "Lan".into(),
+            ngay: "14/12/2026".into(),
+            gio: "09:05".into(),
+            buoi: "sáng".into(),
+        };
+        assert_eq!(expand_template(&tpls[0], &v), "Dạ em đã nhận yêu cầu của BV Mỹ Phước");
+        assert_eq!(expand_template(&tpls[1], &v), "Xong lúc 09:05 ngày 14/12/2026");
+        assert_eq!(expand_template("Chào {tên}, {lạ} {", &v), "Chào Lan, {lạ} {");
+    }
+
+    #[test]
+    fn stats_count_requests_and_response_times() {
+        let off = time::UtcOffset::from_hms(7, 0, 0).unwrap();
+        let base = 1_765_700_000_000i64; // giữa tháng 12/2025
+        let min = 60_000;
+        let rows = vec![
+            ("g1".to_string(), false, base),
+            ("g1".to_string(), false, base + min),          // gộp vào cùng yêu cầu
+            ("g1".to_string(), true, base + 10 * min),       // phản hồi 10 phút
+            ("g1".to_string(), false, base + 60 * min),      // yêu cầu 2
+            ("g1".to_string(), true, base + 80 * min),       // phản hồi 20 phút
+            ("g2".to_string(), false, base),                 // chưa trả lời
+            ("fam".to_string(), false, base),                // bị loại
+            ("fam".to_string(), true, base + min),
+        ];
+        let (t, p) = compute_stats_with_offset(&rows, |id| id != "fam", true, off);
+        assert_eq!(t[0].key, "g1");
+        assert_eq!((t[0].requests, t[0].answered), (2, 2));
+        assert_eq!(t[0].avg_resp_ms(), Some(15 * min));
+        assert_eq!((t[1].key.as_str(), t[1].requests, t[1].answered), ("g2", 1, 0));
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].requests, p[0].answered), (3, 2));
+        assert_eq!(fmt_duration_vi(15 * min), "15 phút");
+        assert_eq!(fmt_duration_vi(65 * min), "1 giờ 05");
     }
 }

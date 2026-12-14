@@ -21,6 +21,7 @@ pub mod profile;
 pub mod rail;
 pub mod reaction;
 pub mod redact;
+pub mod work_hub;
 pub mod rich;
 pub mod rows;
 pub mod settings;
@@ -69,6 +70,7 @@ pub struct RootShell {
     contact_manager: Entity<contact_manager::ContactManagerModalView>,
     lightbox: Entity<lightbox::LightboxView>,
     redact: Entity<redact::RedactView>,
+    work_hub: Entity<work_hub::WorkHubView>,
     modals: Entity<modals::GlobalModalsView>,
     pending_geom: Option<(f64, f64, bool)>,
     geom_save_seq: u64,
@@ -112,6 +114,7 @@ impl RootShell {
             cx.new(|cx| contact_manager::ContactManagerModalView::new(store.clone(), window, cx));
         let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), cx));
         let redact = cx.new(|cx| redact::RedactView::new(store.clone(), cx));
+        let work_hub = cx.new(|cx| work_hub::WorkHubView::new(store.clone(), cx));
         let modals = cx.new(|cx| modals::GlobalModalsView::new(store.clone(), window, cx));
 
         let mut subs = Vec::new();
@@ -239,6 +242,7 @@ impl RootShell {
             contact_manager,
             lightbox,
             redact,
+            work_hub,
             modals,
             pending_geom: None,
             geom_save_seq: 0,
@@ -285,6 +289,7 @@ impl RootShell {
                     || s.sync_open
                     || s.storage_modal_open
                     || s.redact_target.is_some()
+                    || s.work_hub_tab.is_some()
                     || s.contact_manager_open.is_some()
                     || s.profile_modal_open
                     || s.person_card.is_some()
@@ -695,7 +700,7 @@ impl Render for RootShell {
             person_card, group_popup_open, create_group_open, invite_group_open,
             group_call_pick_open, group_call_invite_open, profile_modal_open,
             settings_open, sync_open, storage_modal_open, contact_manager_open, lightbox_open,
-            redact_open) = {
+            redact_open, work_hub_open) = {
             let s = self.store.read(cx);
             (
                 s.logged_in,
@@ -723,6 +728,7 @@ impl Render for RootShell {
                 s.contact_manager_open.is_some(),
                 s.lightbox.is_some(),
                 s.redact_target.is_some(),
+                s.work_hub_tab.is_some(),
             )
         };
 
@@ -1080,6 +1086,9 @@ impl Render for RootShell {
         }
 
         // --- AllinOne · Trình che thông tin nhạy cảm trên ảnh chờ gửi (nổi trên lightbox) ---
+        if work_hub_open {
+            root = root.child(gpui::deferred(work_hub::render_work_hub(&self.work_hub)).with_priority(55));
+        }
         if redact_open {
             root = root.child(gpui::deferred(redact::render_redact(&self.redact)).with_priority(60));
         }

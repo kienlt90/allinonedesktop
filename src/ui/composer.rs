@@ -784,6 +784,9 @@ pub struct ComposerView {
     mention_sel_idx: usize,
     mention_last_query: String,
     mention_dismissed_at: Option<usize>,
+    /// AllinOne · popup mẫu trả lời nhanh (`/`).
+    tpl_sel_idx: usize,
+    tpl_dismissed_at: Option<usize>,
     _subs: Vec<Subscription>,
 }
 
@@ -896,6 +899,9 @@ impl ComposerView {
                     if !*shift && !*secondary && this.try_accept_active_mention(window, cx) {
                         return;
                     }
+                    if !*shift && !*secondary && this.try_accept_active_template(window, cx) {
+                        return;
+                    }
                     let send_on_enter = store_in.read(cx).shell_settings.send_on_enter;
                     let should_send = *secondary || (send_on_enter && !*shift);
                     if should_send {
@@ -992,6 +998,8 @@ impl ComposerView {
             mention_sel_idx: 0,
             mention_last_query: String::new(),
             mention_dismissed_at: None,
+            tpl_sel_idx: 0,
+            tpl_dismissed_at: None,
             _subs: subs,
         }
     }
@@ -1218,6 +1226,158 @@ impl ComposerView {
         sync_editor_decorations(store, input, cx);
     }
 
+    /// AllinOne · (bản nháp, vị trí `/`, chỉ số mẫu khớp) khi đang gõ `/…` và không có popup @mention.
+    fn active_template_context(&self, cx: &App) -> Option<(String, usize, Vec<usize>)> {
+        if self.active_mention_context(cx).is_some() {
+            return None;
+        }
+        let draft = self.draft_input.read(cx).value().to_string();
+        let (slash, q) = crate::system::worktools::trailing_template_query(&draft)?;
+        if self.tpl_dismissed_at == Some(slash) {
+            return None;
+        }
+        let tpls = &self.store.read(cx).shell_settings.chat_templates;
+        let idx = crate::system::worktools::match_templates(tpls, q);
+        if idx.is_empty() {
+            return None;
+        }
+        Some((draft.clone(), slash, idx))
+    }
+
+    fn template_vars(&self, cx: &App) -> crate::system::worktools::TemplateVars {
+        let s = self.store.read(cx);
+        let don_vi = s.active_thread().map(|t| t.name.clone()).unwrap_or_default();
+        let nguoi_gui = s
+            .messages
+            .iter()
+            .rev()
+            .find(|m| !m.mine && !m.sender.trim().is_empty())
+            .map(|m| m.sender.clone())
+            .unwrap_or_default();
+        crate::system::worktools::TemplateVars::now(&don_vi, &nguoi_gui)
+    }
+
+    fn insert_template(&mut self, tpl_idx: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((draft, slash, _)) = self.active_template_context(cx) else {
+            return false;
+        };
+        let Some(tpl) = self.store.read(cx).shell_settings.chat_templates.get(tpl_idx).cloned() else {
+            return false;
+        };
+        let text = crate::system::worktools::expand_template(&tpl, &self.template_vars(cx));
+        let next = format!("{}{}", &draft[..slash], text);
+        self.tpl_sel_idx = 0;
+        self.tpl_dismissed_at = None;
+        self.set_draft_and_focus(next, window, cx);
+        true
+    }
+
+    fn try_accept_active_template(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((_, _, idx)) = self.active_template_context(cx) else {
+            return false;
+        };
+        let pick = idx[self.tpl_sel_idx.min(idx.len() - 1)];
+        self.insert_template(pick, window, cx)
+    }
+
+    fn move_template_selection(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        let Some((_, _, idx)) = self.active_template_context(cx) else {
+            return false;
+        };
+        let total = idx.len();
+        let cur = self.tpl_sel_idx.min(total - 1);
+        self.tpl_sel_idx = if delta < 0 {
+            if cur == 0 { total - 1 } else { cur - 1 }
+        } else {
+            (cur + 1) % total
+        };
+        cx.notify();
+        true
+    }
+
+    fn dismiss_active_template(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((_, slash, _)) = self.active_template_context(cx) else {
+            return false;
+        };
+        self.tpl_dismissed_at = Some(slash);
+        cx.notify();
+        true
+    }
+
+    fn render_template_popup(
+        &self,
+        idx: &[usize],
+        lang: Lang,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tpls = self.store.read(cx).shell_settings.chat_templates.clone();
+        let vars = self.template_vars(cx);
+        let sel = self.tpl_sel_idx.min(idx.len().saturating_sub(1));
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(10.0))
+            .bg(pal.glass)
+            .border_1()
+            .border_color(pal.border_strong)
+            .child(
+                div()
+                    .w_full()
+                    .pb(px(3.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.muted)
+                            .child(t(lang, "Mẫu trả lời nhanh", "Reply templates")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(pal.faint)
+                            .child(t(
+                                lang,
+                                "↑↓ chọn · Tab / Enter chèn · Esc đóng · sửa mẫu: Cài đặt → Công việc",
+                                "↑↓ move · Tab / Enter insert · Esc close",
+                            )),
+                    ),
+            );
+        for (pos, &ti) in idx.iter().enumerate().take(8) {
+            let Some(tpl) = tpls.get(ti) else { continue };
+            let preview = crate::system::worktools::expand_template(tpl, &vars);
+            let is_sel = pos == sel;
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("tpl-{ti}")))
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(8.0))
+                    .bg(if is_sel { pal.accent_soft } else { gpui::transparent_black() })
+                    .border_1()
+                    .border_color(if is_sel { hexa(0x3f9bff, 0.35) } else { gpui::transparent_black() })
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(if is_sel { pal.accent_soft } else { pal.surface3 }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.insert_template(ti, window, cx);
+                    }))
+                    .text_size(px(12.5))
+                    .text_color(pal.text)
+                    .line_clamp(2)
+                    .child(preview),
+            );
+        }
+        list.into_any_element()
+    }
+
     fn move_mention_selection(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
         let Some((_draft, _at, _q, include_all, members)) = self.active_mention_context(cx) else {
             return false;
@@ -1258,7 +1418,7 @@ impl ComposerView {
         // Tab thường bị focus-traversal xử lý ở tầng window (không luôn đi qua action IndentInline):
         // chặn bằng `window.prevent_default()` + `stop_propagation()` ngay khi popup `@mention` đang mở.
         if !ctrl && !mods.alt && !mods.shift && key.eq_ignore_ascii_case("tab") {
-            if self.try_accept_active_mention(window, cx) {
+            if self.try_accept_active_mention(window, cx) || self.try_accept_active_template(window, cx) {
                 window.prevent_default();
                 cx.stop_propagation();
                 return;
@@ -1266,7 +1426,7 @@ impl ComposerView {
         }
 
         if key.eq_ignore_ascii_case("escape") {
-            if self.dismiss_active_mention(cx) {
+            if self.dismiss_active_mention(cx) || self.dismiss_active_template(cx) {
                 window.prevent_default();
                 cx.stop_propagation();
                 return;
@@ -2683,37 +2843,41 @@ impl Render for ComposerView {
             // Chặn trực tiếp GPUI actions của `Textarea` ở pha capture (giống `list_popup.rs`
             // trong `gpui-component`) để ↑/↓ đổi người, Tab/Enter chọn người mà KHÔNG gửi nhầm tin nhắn!
             .capture_action(cx.listener(|this, _: &MoveUp, _window, cx| {
-                if this.move_mention_selection(-1, cx) {
+                if this.move_mention_selection(-1, cx) || this.move_template_selection(-1, cx) {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &MoveDown, _window, cx| {
-                if this.move_mention_selection(1, cx) {
+                if this.move_mention_selection(1, cx) || this.move_template_selection(1, cx) {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, act: &Enter, window, cx| {
-                if !act.shift && !act.secondary && this.try_accept_active_mention(window, cx) {
+                if !act.shift
+                    && !act.secondary
+                    && (this.try_accept_active_mention(window, cx) || this.try_accept_active_template(window, cx))
+                {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
-                if this.try_accept_active_mention(window, cx) {
+                if this.try_accept_active_mention(window, cx) || this.try_accept_active_template(window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &Indent, window, cx| {
-                if this.try_accept_active_mention(window, cx) {
+                if this.try_accept_active_mention(window, cx) || this.try_accept_active_template(window, cx) {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &Escape, _window, cx| {
-                if this.dismiss_active_mention(cx) {
+                if this.dismiss_active_mention(cx) || this.dismiss_active_template(cx) {
                     cx.stop_propagation();
                 }
             }));
 
         // Gợi ý @mention trong nhóm (hỗ trợ cả @All + chọn nhanh bằng ↑↓ / Tab / Enter).
+        let mention_ctx_open_for_tpl = mention_ctx.is_some();
         if let Some((at_pos, _q, include_all, members)) = mention_ctx {
             root = root.child(self.render_mention_popup(
                 &draft,
@@ -2725,6 +2889,20 @@ impl Render for ComposerView {
                 pal,
                 cx,
             ));
+        }
+
+        // AllinOne · Mẫu trả lời nhanh khi gõ `/` (chỉ khi không có popup @mention).
+        if mention_ctx_open_for_tpl {
+            // đã có popup @mention → không hiện mẫu
+        } else if let Some((_d, slash, idx)) = self.active_template_context(cx) {
+            if self.tpl_dismissed_at != Some(slash) {
+                if self.tpl_sel_idx >= idx.len() {
+                    self.tpl_sel_idx = 0;
+                }
+                root = root.child(self.render_template_popup(&idx, lang, pal, cx));
+            }
+        } else {
+            self.tpl_sel_idx = 0;
         }
 
         // Gợi ý :shortcode: emoji khi đang gõ.

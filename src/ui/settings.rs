@@ -665,6 +665,7 @@ enum WorkList {
     Urgent,
     Exclude,
     Followup,
+    Template,
 }
 
 impl WorkList {
@@ -673,6 +674,7 @@ impl WorkList {
             Self::Urgent => "urgent_keywords",
             Self::Exclude => "urgent_excludes",
             Self::Followup => "followup_name_patterns",
+            Self::Template => "chat_templates",
         }
     }
 
@@ -681,6 +683,7 @@ impl WorkList {
             Self::Urgent => cfg.urgent_keywords.clone(),
             Self::Exclude => cfg.urgent_excludes.clone(),
             Self::Followup => cfg.followup_name_patterns.clone(),
+            Self::Template => cfg.chat_templates.clone(),
         }
     }
 }
@@ -703,6 +706,7 @@ pub struct SettingsModalView {
     kw_input: Entity<InputState>,
     ex_input: Entity<InputState>,
     fp_input: Entity<InputState>,
+    tpl_input: Entity<InputState>,
     release_preview_open: bool,
     release_diff_only: bool,
     selected_release_tag: Option<String>,
@@ -762,11 +766,20 @@ impl SettingsModalView {
             ))
         });
 
+        let tpl_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(
+                lang,
+                "Thêm mẫu, vd: Dạ em chào {buổi} anh/chị {đơn vị}…",
+                "Add a template, e.g. Hello {đơn vị}…",
+            ))
+        });
+
         let mut subs = Vec::new();
         for (inp, field) in [
             (kw_input.clone(), WorkList::Urgent),
             (ex_input.clone(), WorkList::Exclude),
             (fp_input.clone(), WorkList::Followup),
+            (tpl_input.clone(), WorkList::Template),
         ] {
             subs.push(cx.subscribe_in(
                 &inp,
@@ -827,6 +840,7 @@ impl SettingsModalView {
             kw_input,
             ex_input,
             fp_input,
+            tpl_input,
             release_preview_open: false,
             release_diff_only: true,
             selected_release_tag: None,
@@ -2360,6 +2374,7 @@ impl SettingsModalView {
             WorkList::Urgent => self.kw_input.clone(),
             WorkList::Exclude => self.ex_input.clone(),
             WorkList::Followup => self.fp_input.clone(),
+            WorkList::Template => self.tpl_input.clone(),
         }
     }
 
@@ -2561,6 +2576,27 @@ impl SettingsModalView {
             .flex()
             .flex_col()
             .gap(px(10.0))
+            .child(section_title(t(lang, "Mẫu trả lời nhanh (gõ /)", "Reply templates (type /)"), pal))
+            .child(
+                div()
+                    .px(px(2.0))
+                    .text_size(px(11.5))
+                    .text_color(pal.muted)
+                    .child(t(
+                        lang,
+                        "Trong ô soạn tin gõ / để chọn mẫu (gõ tiếp vài chữ để lọc). Biến tự điền: {đơn vị} = tên nhóm/người nhận · {người gửi} · {ngày} · {giờ} · {buổi} (sáng/trưa/chiều/tối).",
+                        "Type / in the message box to pick a template. Variables: {đơn vị} chat name · {người gửi} · {ngày} date · {giờ} time · {buổi} part of day.",
+                    )),
+            )
+            .child(self.render_phrase_chips(
+                WorkList::Template,
+                &cfg.chat_templates,
+                t(lang, "Chưa có mẫu nào.", "No templates yet."),
+                lang,
+                pal,
+                cx,
+            ))
+            .child(div().h(px(4.0)))
             .child(section_title(t(lang, "Từ khóa khẩn", "Urgent keywords"), pal))
             .child(toggle_row(
                 "set-urgent-enabled",
@@ -2696,6 +2732,7 @@ impl SettingsModalView {
                                         "urgent_excludes": window_state::default_urgent_excludes(),
                                         "followup_name_patterns": window_state::default_followup_patterns(),
                                         "followup_minutes": 15,
+                                        "chat_templates": window_state::default_chat_templates(),
                                     }),
                                     Some(window),
                                     cx,

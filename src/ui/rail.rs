@@ -467,6 +467,28 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         },
     );
 
+    // AllinOne · Công việc: Kho file theo đơn vị + Thống kê cá nhân.
+    let st_work = store.clone();
+    let work_open = store.read(cx).work_hub_tab.is_some();
+    let tab_work = rail_nav_btn(
+        "rail-tab-work",
+        crate::i18n::t(lang, "Công việc: Kho file & Thống kê", "Work: files & statistics"),
+        IconKind::PieChart,
+        19.0,
+        13.0,
+        work_open,
+        false,
+        None,
+        true,
+        pal,
+        move |_, cx| {
+            st_work.update(cx, |s, cx| {
+                s.work_hub_tab = if s.work_hub_tab.is_some() { None } else { Some(0) };
+                cx.notify();
+            });
+        },
+    );
+
     // Dưới cùng: duy nhất nút Thiết lập AllinOne (42×42 bo 11px)
     // Khi có phiên bản mới: hiện chấm tròn tinh tế 8px góc trên-phải (viền cắt trùng nền rail),
     // bấm vào sẽ nhảy thẳng tới tab Hệ thống để cập nhật ngay.
@@ -595,6 +617,7 @@ pub fn render_rail(store: &Entity<AppStore>, _window: &mut Window, cx: &mut App)
         .child(tab_contacts)
         .child(tab_notifs)
         .child(tab_trash)
+        .child(tab_work)
         .child(div().flex_1())
         .child(btn_settings)
         .into_any_element()

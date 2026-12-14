@@ -253,6 +253,104 @@ impl AppCore {
         .map_err(|e| e.to_string())?
     }
 
+    /// AllinOne · Kho file: toàn bộ tệp (`share.file` / `chat.file`) trong mọi hội thoại, mới nhất
+    /// trước. Mỗi mục như `thread_media().files` kèm `thread_id` và `mine` (tệp do mình gửi).
+    pub async fn all_files(&self, limit: usize) -> Result<Value, String> {
+        let db = self.db.clone();
+        let data_dir = self.data_dir.clone();
+        let limit = limit.clamp(1, 20_000) as i64;
+        tokio::task::spawn_blocking(move || -> Result<Value, String> {
+            #[allow(clippy::type_complexity)]
+            let rows = db.with_read(
+                |conn| -> Result<Vec<(String, String, (String, String, String, i64, String, String))>, String> {
+                    let mut stmt = conn
+                        .prepare_cached(
+                            "SELECT thread_id, COALESCE(direction,''), COALESCE(msg_type,''), text,
+                                    COALESCE(content,''), ts, COALESCE(msg_id,''), COALESCE(cli_msg_id,'')
+                             FROM messages
+                             WHERE msg_type IN ('share.file','chat.file')
+                               AND COALESCE(trashed,0)=0 AND COALESCE(hidden,0)=0
+                             ORDER BY ts DESC, id DESC LIMIT ?1",
+                        )
+                        .map_err(|e| e.to_string())?;
+                    let iter = stmt
+                        .query_map(rusqlite::params![limit], |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                (
+                                    r.get::<_, String>(2)?,
+                                    r.get::<_, String>(3)?,
+                                    r.get::<_, String>(4)?,
+                                    r.get::<_, i64>(5)?,
+                                    r.get::<_, String>(6)?,
+                                    r.get::<_, String>(7)?,
+                                ),
+                            ))
+                        })
+                        .map_err(|e| e.to_string())?;
+                    Ok(iter.flatten().collect())
+                },
+            )??;
+            let mut out: Vec<Value> = Vec::with_capacity(rows.len());
+            for (tid, dir, row) in rows {
+                let mine = matches!(dir.as_str(), "me" | "out" | "self");
+                let v = media_from_rows_with_meta(vec![row], Some(&data_dir));
+                if let Some(arr) = v.get("files").and_then(|x| x.as_array()) {
+                    for f in arr {
+                        let mut item = f.clone();
+                        item["thread_id"] = json!(tid);
+                        item["mine"] = json!(mine);
+                        let href = item.get("href").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        if !href.is_empty() {
+                            if let Some(lf) = db.lookup_local_file(&media_file_key(&href)) {
+                                item["synced"] = json!(true);
+                                item["local_path"] = json!(lf.local_path);
+                            }
+                        }
+                        out.push(item);
+                    }
+                }
+            }
+            Ok(json!(out))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    /// AllinOne · Thống kê: (thread_id, là tin của mình, ts) của mọi tin từ `since_ts`, sắp theo
+    /// hội thoại rồi thời gian. Bỏ tin thu hồi/ẩn/xoá và tin hệ thống.
+    pub async fn activity_rows(&self, since_ts: i64) -> Result<Vec<(String, bool, i64)>, String> {
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || -> Result<Vec<(String, bool, i64)>, String> {
+            db.with_read(|conn| -> Result<Vec<(String, bool, i64)>, String> {
+                let mut stmt = conn
+                    .prepare_cached(
+                        "SELECT thread_id, COALESCE(direction,''), ts
+                         FROM messages
+                         WHERE ts >= ?1
+                           AND COALESCE(trashed,0)=0 AND COALESCE(hidden,0)=0
+                           AND COALESCE(msg_type,'') NOT IN ('chat.delete','chat.undo','chat.ecard')
+                         ORDER BY thread_id, ts LIMIT 400000",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let iter = stmt
+                    .query_map(rusqlite::params![since_ts], |r| {
+                        let dir: String = r.get(1)?;
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            matches!(dir.as_str(), "me" | "out" | "self"),
+                            r.get::<_, i64>(2)?,
+                        ))
+                    })
+                    .map_err(|e| e.to_string())?;
+                Ok(iter.flatten().collect())
+            })?
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
     /// File đã tải về máy cho một (title, href) — ưu tiên tra cứu kho riêng tài khoản (`local_files`),
     /// fallback thư mục `downloads/` cũ để tương thích êm với dữ liệu đã tải trước đó.
     pub fn saved_file(&self, title: &str, href: &str) -> Option<String> {

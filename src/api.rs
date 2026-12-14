@@ -5253,6 +5253,48 @@ pub async fn upload_group_avatar(gid: &str, path: &str) -> Result<String, String
 // Panel thông tin
 // ---------------------------------------------------------------------------
 
+/// AllinOne · Một tệp trong Kho file (mọi hội thoại).
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct HubFile {
+    pub thread_id: String,
+    pub mine: bool,
+    pub file: MediaFile,
+}
+
+/// AllinOne · Kho file: toàn bộ tệp đã gửi/nhận trên máy (mới nhất trước).
+pub async fn all_files(limit: usize) -> Vec<HubFile> {
+    let Ok(v) = core().all_files(limit).await else {
+        return Vec::new();
+    };
+    v.as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|f| HubFile {
+                    thread_id: str_of(f, "thread_id"),
+                    mine: bool_of(f, "mine"),
+                    file: MediaFile {
+                        title: str_of(f, "title"),
+                        href: str_of(f, "href"),
+                        size: num_of(f, "size"),
+                        description: str_of(f, "description"),
+                        ts: num_of(f, "ts"),
+                        ext: str_of(f, "ext"),
+                        synced: bool_of(f, "synced"),
+                        local_path: str_of(f, "local_path"),
+                        msg_id: str_of(f, "msg_id"),
+                        cli_id: str_of(f, "cli_id"),
+                    },
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// AllinOne · Thống kê: (thread_id, là tin của mình, ts) từ `since_ts`.
+pub async fn activity_rows(since_ts: i64) -> Vec<(String, bool, i64)> {
+    core().activity_rows(since_ts).await.unwrap_or_default()
+}
+
 pub async fn media(tid: &str) -> Media {
     let Ok(v) = core().thread_media(tid).await else {
         return Media::default();

@@ -159,6 +159,8 @@ pub struct AppStore {
     pub storage_modal_open: bool,
     /// AllinOne · Đường dẫn ảnh chờ gửi đang mở trong trình che thông tin (`None` = đóng).
     pub redact_target: Option<String>,
+    /// AllinOne · Modal "Công việc": `Some(0)` = Kho file, `Some(1)` = Thống kê.
+    pub work_hub_tab: Option<u8>,
     /// Mở modal Quản lý tương tác (`Some(0)` = Bạn bè, `Some(1)` = Nhóm).
     pub contact_manager_open: Option<usize>,
     pub sync_msg: String,
@@ -392,6 +394,7 @@ impl AppStore {
             sync_open: false,
             storage_modal_open: false,
             redact_target: None,
+            work_hub_tab: None,
             contact_manager_open: None,
             sync_msg: String::new(),
             sync_progress: SyncProgress::default(),
@@ -681,6 +684,7 @@ impl AppStore {
         self.contact_manager_open = None;
         self.storage_modal_open = false;
         self.redact_target = None;
+        self.work_hub_tab = None;
         self.select_mode = false;
         self.selected_msgs.clear();
         self.forward_for = None;
