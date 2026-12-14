@@ -399,6 +399,69 @@ pub fn notify_incoming(msg: IncomingMessage) {
     std::thread::spawn(move || show(&req));
 }
 
+/// AllinOne · Thông báo tùy biến (nhắc chờ trả lời, kiểm tra thử…): bỏ qua bộ lọc dedupe/cooldown,
+/// vẫn tôn trọng công tắc thông báo chung. Click → mở hội thoại `thread_id`.
+pub fn show_custom(title: String, body: String, thread_id: String) {
+    let cfg = window_state::settings();
+    if !cfg.notifications {
+        return;
+    }
+    let req = NotificationRequest {
+        dbus_id: dbus_id(&thread_id, &title),
+        title: title.chars().take(120).collect(),
+        body: body.chars().take(200).collect(),
+        thread_id,
+        is_summary: false,
+    };
+    std::thread::spawn(move || show(&req));
+}
+
+/// AllinOne · Báo **tin khẩn**: tin chứa từ khóa khẩn được báo kể cả khi hội thoại tắt thông báo
+/// hoặc cửa sổ đang mở; luôn kèm âm báo (nếu bật âm thanh chung).
+pub fn notify_urgent(msg: IncomingMessage, keyword: &str) {
+    let cfg = window_state::settings();
+    if msg.mine || !cfg.urgent_enabled {
+        return;
+    }
+    if cfg.sound {
+        LAST_SOUND_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+        super::sound::play_notification_sound();
+    }
+    let lang = crate::i18n::Lang::from_code(&cfg.lang);
+    let base_title = notification_title_for(&msg, lang);
+    let title = if lang.is_en() {
+        format!("🚨 URGENT · {base_title}")
+    } else {
+        format!("🚨 KHẨN · {base_title}")
+    };
+    let preview = notification_body(&msg);
+    let body = if cfg.notify_hide_preview {
+        if lang.is_en() {
+            format!("Keyword “{keyword}”")
+        } else {
+            format!("Từ khóa “{keyword}”")
+        }
+    } else {
+        let p = body_or_fallback(&preview, lang);
+        if lang.is_en() {
+            format!("[{keyword}] {p}")
+        } else {
+            format!("[{keyword}] {p}")
+        }
+    };
+    if !cfg.notifications {
+        return;
+    }
+    let req = NotificationRequest {
+        dbus_id: dbus_id(&msg.thread_id, &format!("urgent:{preview}")),
+        title: title.chars().take(120).collect(),
+        body,
+        thread_id: msg.thread_id.clone(),
+        is_summary: false,
+    };
+    std::thread::spawn(move || show(&req));
+}
+
 /// Phát một notification hệ thống + nối callback click → `system-event`.
 /// Linux dùng DBus (`zbus` thuần Rust); Windows/macOS dùng API native của `notify-rust`.
 #[cfg(target_os = "linux")]

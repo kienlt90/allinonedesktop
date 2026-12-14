@@ -1450,7 +1450,33 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
 
             update_thread_from_message(store, &tid, &m, active, cx);
 
+            // AllinOne · Cảnh báo chờ trả lời: ghi nhận mọi tin (kể cả của mình để xoá trạng thái chờ).
+            {
+                let found = store
+                    .read(cx)
+                    .threads
+                    .iter()
+                    .find(|t| t.id == tid)
+                    .map(|t| (t.name.clone(), t.group));
+                let payload_is_group = payload
+                    .get("is_group")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let (fname, fgroup) = found.unwrap_or_default();
+                let preview = if m.mine { String::new() } else { api::preview_text(&m) };
+                system::worktools::followup_on_message(
+                    &tid,
+                    &fname,
+                    fgroup || payload_is_group,
+                    m.mine,
+                    &m.sender,
+                    &preview,
+                    m.ts,
+                );
+            }
+
             // Desktop notification + âm báo: bỏ qua tin của chính mình và hội thoại tắt thông báo.
+            // AllinOne · Từ khóa khẩn: tin khớp từ khóa được báo nổi bật kể cả khi hội thoại tắt thông báo.
             if !m.mine {
                 let found_thread = store
                     .read(cx)
@@ -1464,8 +1490,26 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                     .unwrap_or(false);
                 let sender = m.sender.clone();
                 let preview = api::preview_text(&m);
+                let urgent_kw = system::worktools::urgent_keyword_for(&preview)
+                    .or_else(|| system::worktools::urgent_keyword_for(&m.text));
                 let tid_noti = tid.clone();
                 match found_thread {
+                    Some((tname, _muted, t_group))
+                        if !tname.trim().is_empty() && urgent_kw.is_some() =>
+                    {
+                        system::notification::notify_urgent(
+                            system::IncomingMessage {
+                                thread_id: tid_noti,
+                                thread_name: tname,
+                                sender,
+                                text: preview,
+                                is_group: t_group || payload_is_group,
+                                mine: false,
+                                muted: false,
+                            },
+                            urgent_kw.as_deref().unwrap_or_default(),
+                        );
+                    }
                     Some((tname, muted, t_group)) if !tname.trim().is_empty() => {
                         if !muted {
                             system::notify_incoming(system::IncomingMessage {
@@ -1491,7 +1535,20 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                             if tname.trim().is_empty() {
                                 tname = api::thread_name_from_db(&tid_noti).unwrap_or_default();
                             }
-                            if !muted {
+                            if let Some(kw) = urgent_kw.as_deref() {
+                                system::notification::notify_urgent(
+                                    system::IncomingMessage {
+                                        thread_id: tid_noti,
+                                        thread_name: tname,
+                                        sender,
+                                        text: preview,
+                                        is_group: t_group || payload_is_group,
+                                        mine: false,
+                                        muted: false,
+                                    },
+                                    kw,
+                                );
+                            } else if !muted {
                                 system::notify_incoming(system::IncomingMessage {
                                     thread_id: tid_noti,
                                     thread_name: tname,

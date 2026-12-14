@@ -11,6 +11,7 @@ pub mod voice;
 pub mod tray;
 pub mod updater;
 pub mod window_state;
+pub mod worktools;
 pub mod zalo_emoji_font;
 
 /// Kênh sự kiện dùng chung của UI (`api::take_events`).

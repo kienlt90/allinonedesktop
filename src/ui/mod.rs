@@ -20,6 +20,7 @@ pub mod picker;
 pub mod profile;
 pub mod rail;
 pub mod reaction;
+pub mod redact;
 pub mod rich;
 pub mod rows;
 pub mod settings;
@@ -67,6 +68,7 @@ pub struct RootShell {
     storage_modal: Entity<storage_modal::StorageModalView>,
     contact_manager: Entity<contact_manager::ContactManagerModalView>,
     lightbox: Entity<lightbox::LightboxView>,
+    redact: Entity<redact::RedactView>,
     modals: Entity<modals::GlobalModalsView>,
     pending_geom: Option<(f64, f64, bool)>,
     geom_save_seq: u64,
@@ -109,6 +111,7 @@ impl RootShell {
         let contact_manager =
             cx.new(|cx| contact_manager::ContactManagerModalView::new(store.clone(), window, cx));
         let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), cx));
+        let redact = cx.new(|cx| redact::RedactView::new(store.clone(), cx));
         let modals = cx.new(|cx| modals::GlobalModalsView::new(store.clone(), window, cx));
 
         let mut subs = Vec::new();
@@ -235,6 +238,7 @@ impl RootShell {
             storage_modal,
             contact_manager,
             lightbox,
+            redact,
             modals,
             pending_geom: None,
             geom_save_seq: 0,
@@ -280,6 +284,7 @@ impl RootShell {
                     || s.settings_open
                     || s.sync_open
                     || s.storage_modal_open
+                    || s.redact_target.is_some()
                     || s.contact_manager_open.is_some()
                     || s.profile_modal_open
                     || s.person_card.is_some()
@@ -689,7 +694,8 @@ impl Render for RootShell {
             sidebar_drawer_gen, info_drawer_gen, sticker_open, toast, toast_error,
             person_card, group_popup_open, create_group_open, invite_group_open,
             group_call_pick_open, group_call_invite_open, profile_modal_open,
-            settings_open, sync_open, storage_modal_open, contact_manager_open, lightbox_open) = {
+            settings_open, sync_open, storage_modal_open, contact_manager_open, lightbox_open,
+            redact_open) = {
             let s = self.store.read(cx);
             (
                 s.logged_in,
@@ -716,6 +722,7 @@ impl Render for RootShell {
                 s.storage_modal_open,
                 s.contact_manager_open.is_some(),
                 s.lightbox.is_some(),
+                s.redact_target.is_some(),
             )
         };
 
@@ -1070,6 +1077,11 @@ impl Render for RootShell {
         // đồng thời vẫn cho phép popup cảm xúc & chi tiết cảm xúc chung ở tầng 65 nổi phía trên) ---
         if lightbox_open {
             root = root.child(gpui::deferred(lightbox::render_lightbox(&self.lightbox)).with_priority(55));
+        }
+
+        // --- AllinOne · Trình che thông tin nhạy cảm trên ảnh chờ gửi (nổi trên lightbox) ---
+        if redact_open {
+            root = root.child(gpui::deferred(redact::render_redact(&self.redact)).with_priority(60));
         }
 
         // --- Toast thông báo ---

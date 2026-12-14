@@ -1457,12 +1457,55 @@ impl ComposerView {
                     .into_any_element()
             };
 
+            let redact_btn = if item.is_image {
+                let st_redact = self.store.clone();
+                let redact_path = item.path.clone();
+                Some(
+                    div()
+                        .id(SharedString::from(format!("pa-redact-{idx}")))
+                        .absolute()
+                        .left(px(3.0))
+                        .bottom(px(3.0))
+                        .px(px(4.0))
+                        .py(px(1.0))
+                        .rounded(px(5.0))
+                        .bg(hexa(0x0b0d14, 0.78))
+                        .flex()
+                        .items_center()
+                        .gap(px(3.0))
+                        .text_size(px(10.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(hex(0xffffff))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(hexa(0xff6a3d, 0.9)))
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(crate::i18n::tr(
+                                "Che họ tên, mã BN, số thẻ BHYT… trước khi gửi",
+                                "Hide names, patient IDs… before sending",
+                            ))
+                            .build(window, cx)
+                        })
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            let p = redact_path.clone();
+                            st_redact.update(cx, |s, cx| {
+                                s.redact_target = Some(p);
+                                cx.notify();
+                            });
+                        })
+                        .child(icon(IconKind::Shield, 10.0, hex(0xffffff)))
+                        .child(t(lang, "Che", "Hide")),
+                )
+            } else {
+                None
+            };
             list = list.child(
                 div()
                     .id(SharedString::from(format!("pa-{idx}")))
                     .relative()
                     .flex_shrink_0()
                     .child(tile_inner)
+                    .children(redact_btn)
                     .child(
                         div()
                             .id(SharedString::from(format!("pa-rm-{idx}")))

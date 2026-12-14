@@ -27,6 +27,7 @@ enum SettingsTab {
     Privacy,
     Sound,
     QuickReply,
+    Work,
     System,
 }
 
@@ -37,16 +38,18 @@ impl SettingsTab {
             2 => Self::Sound,
             3 => Self::QuickReply,
             4 => Self::System,
+            5 => Self::Work,
             _ => Self::General,
         }
     }
 
-    fn all() -> [Self; 5] {
+    fn all() -> [Self; 6] {
         [
             Self::General,
             Self::Privacy,
             Self::Sound,
             Self::QuickReply,
+            Self::Work,
             Self::System,
         ]
     }
@@ -57,6 +60,7 @@ impl SettingsTab {
             Self::Privacy => "set-tab-privacy",
             Self::Sound => "set-tab-sound",
             Self::QuickReply => "set-tab-quickreply",
+            Self::Work => "set-tab-work",
             Self::System => "set-tab-system",
         }
     }
@@ -67,6 +71,7 @@ impl SettingsTab {
             Self::Privacy => t(lang, "Riêng tư", "Privacy"),
             Self::Sound => t(lang, "Âm thanh", "Sound"),
             Self::QuickReply => t(lang, "Phản hồi", "Quick Reply"),
+            Self::Work => t(lang, "Công việc", "Work"),
             Self::System => t(lang, "Hệ thống", "System"),
         }
     }
@@ -648,6 +653,38 @@ fn section_title(label: impl Into<SharedString>, pal: Palette) -> AnyElement {
         .into_any_element()
 }
 
+fn work_patch(field: WorkList, list: Vec<String>) -> serde_json::Value {
+    let mut m = serde_json::Map::new();
+    m.insert(field.key().to_string(), serde_json::Value::from(list));
+    serde_json::Value::Object(m)
+}
+
+/// Ba danh sách cụm từ của tab Công việc.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WorkList {
+    Urgent,
+    Exclude,
+    Followup,
+}
+
+impl WorkList {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Urgent => "urgent_keywords",
+            Self::Exclude => "urgent_excludes",
+            Self::Followup => "followup_name_patterns",
+        }
+    }
+
+    fn get(self, cfg: &window_state::ShellSettings) -> Vec<String> {
+        match self {
+            Self::Urgent => cfg.urgent_keywords.clone(),
+            Self::Exclude => cfg.urgent_excludes.clone(),
+            Self::Followup => cfg.followup_name_patterns.clone(),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // SettingsModalView (GPUI Entity)
 // ---------------------------------------------------------------------------
@@ -663,6 +700,9 @@ pub struct SettingsModalView {
     qr_input: Entity<InputState>,
     qr_edit_input: Entity<InputState>,
     editing_qr_idx: Option<usize>,
+    kw_input: Entity<InputState>,
+    ex_input: Entity<InputState>,
+    fp_input: Entity<InputState>,
     release_preview_open: bool,
     release_diff_only: bool,
     selected_release_tag: Option<String>,
@@ -700,7 +740,44 @@ impl SettingsModalView {
             ))
         });
 
+        let kw_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(
+                lang,
+                "Thêm từ khóa khẩn (vd: mất kết nối)…",
+                "Add an urgent keyword (e.g. outage)…",
+            ))
+        });
+        let ex_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(
+                lang,
+                "Thêm cụm loại trừ (vd: xin lỗi)…",
+                "Add an exclusion phrase…",
+            ))
+        });
+        let fp_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(
+                lang,
+                "Thêm cụm trong tên nhóm (vd: BVĐK, TTYT)…",
+                "Add a group-name pattern…",
+            ))
+        });
+
         let mut subs = Vec::new();
+        for (inp, field) in [
+            (kw_input.clone(), WorkList::Urgent),
+            (ex_input.clone(), WorkList::Exclude),
+            (fp_input.clone(), WorkList::Followup),
+        ] {
+            subs.push(cx.subscribe_in(
+                &inp,
+                window,
+                move |this, _, ev: &InputEvent, window, cx| {
+                    if matches!(ev, InputEvent::PressEnter { .. }) {
+                        this.add_work_phrase(field, window, cx);
+                    }
+                },
+            ));
+        }
         subs.push(cx.observe(&store, |this, store, cx| {
             if !store.read(cx).settings_open && this.playing_file.is_some() {
                 sound::stop_preview();
@@ -747,6 +824,9 @@ impl SettingsModalView {
             qr_input,
             qr_edit_input,
             editing_qr_idx: None,
+            kw_input,
+            ex_input,
+            fp_input,
             release_preview_open: false,
             release_diff_only: true,
             selected_release_tag: None,
@@ -2274,6 +2354,359 @@ impl SettingsModalView {
     // -----------------------------------------------------------------------
     // Tab 4: Phản hồi nhanh (Quick reply)
     // -----------------------------------------------------------------------
+
+    fn work_input(&self, field: WorkList) -> Entity<InputState> {
+        match field {
+            WorkList::Urgent => self.kw_input.clone(),
+            WorkList::Exclude => self.ex_input.clone(),
+            WorkList::Followup => self.fp_input.clone(),
+        }
+    }
+
+    fn add_work_phrase(&mut self, field: WorkList, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.work_input(field);
+        let text = input.read(cx).value().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let mut next = field.get(&self.store.read(cx).shell_settings);
+        if !next.iter().any(|x| x.to_lowercase() == text.to_lowercase()) {
+            next.push(text);
+        }
+        apply_shell_patch(&self.store, work_patch(field, next), Some(window), cx);
+        input.update(cx, |st, cx| st.set_value("", window, cx));
+    }
+
+    fn render_phrase_chips(
+        &self,
+        field: WorkList,
+        items: &[String],
+        empty_hint: &'static str,
+        lang: Lang,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut wrap = div().w_full().flex().flex_wrap().gap(px(6.0));
+        if items.is_empty() {
+            wrap = wrap.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(pal.muted)
+                    .child(empty_hint),
+            );
+        }
+        for (idx, item) in items.iter().enumerate() {
+            let st = self.store.clone();
+            wrap = wrap.child(
+                div()
+                    .pl(px(10.0))
+                    .pr(px(4.0))
+                    .py(px(3.0))
+                    .rounded(px(14.0))
+                    .bg(pal.surface2)
+                    .border_1()
+                    .border_color(pal.border)
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .text_size(px(12.5))
+                    .text_color(pal.text)
+                    .child(item.clone())
+                    .child(
+                        div()
+                            .id(ElementId::Name(SharedString::from(format!(
+                                "{}-del-{idx}",
+                                field.key()
+                            ))))
+                            .size(px(20.0))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hexa(0xf05d67, 0.18)))
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                let mut next = field.get(&st.read(cx).shell_settings);
+                                if idx < next.len() {
+                                    next.remove(idx);
+                                    apply_shell_patch(
+                                        &st,
+                                        work_patch(field, next),
+                                        Some(window),
+                                        cx,
+                                    );
+                                }
+                            })
+                            .child(icon(IconKind::Close, 11.0, pal.muted)),
+                    ),
+            );
+        }
+        let on_add = cx.listener(move |this, _, window, cx| {
+            this.add_work_phrase(field, window, cx);
+        });
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .p(px(10.0))
+            .rounded(px(12.0))
+            .bg(pal.surface)
+            .border_1()
+            .border_color(pal.border)
+            .child(wrap)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(Input::new(&self.work_input(field)).small().w_full()),
+                    )
+                    .child(
+                        div()
+                            .id(ElementId::Name(SharedString::from(format!(
+                                "{}-add",
+                                field.key()
+                            ))))
+                            .px(px(13.0))
+                            .py(px(6.0))
+                            .rounded(px(8.0))
+                            .bg(pal.accent)
+                            .text_color(pal.accent_ink)
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.accent2))
+                            .on_click(on_add)
+                            .child(t(lang, "Thêm", "Add")),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_work_tab(
+        &self,
+        lang: Lang,
+        cfg: &window_state::ShellSettings,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let st_urgent = self.store.clone();
+        let st_follow = self.store.clone();
+        let st_office = self.store.clone();
+        let st_reset = self.store.clone();
+
+        let mut minutes_row = div().flex().flex_wrap().gap(px(6.0));
+        for m in [5u32, 10, 15, 30, 60] {
+            let active = cfg.followup_minutes == m;
+            let st = self.store.clone();
+            minutes_row = minutes_row.child(
+                div()
+                    .id(ElementId::Name(SharedString::from(format!("set-fu-min-{m}"))))
+                    .px(px(12.0))
+                    .py(px(5.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(if active { pal.accent } else { pal.border })
+                    .bg(if active { pal.accent_soft } else { pal.surface })
+                    .text_size(px(12.5))
+                    .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                    .text_color(if active { pal.accent_fg } else { pal.text2 })
+                    .cursor_pointer()
+                    .hover(move |s| s.border_color(pal.border_strong))
+                    .on_click(move |_, window, cx| {
+                        apply_shell_patch(&st, json!({ "followup_minutes": m }), Some(window), cx);
+                    })
+                    .child(if lang.is_en() {
+                        format!("{m} min")
+                    } else {
+                        format!("{m} phút")
+                    }),
+            );
+        }
+
+        let test_btn = div()
+            .id("set-work-test")
+            .px(px(12.0))
+            .py(px(6.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(pal.border_strong)
+            .text_size(px(12.5))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(pal.text)
+            .cursor_pointer()
+            .hover(move |s| s.bg(pal.surface2))
+            .on_click(move |_, _, _| {
+                let title = crate::i18n::tr("🚨 KHẨN · Thông báo thử", "🚨 URGENT · Test notification");
+                let body = crate::i18n::tr(
+                    "Nếu bạn thấy thông báo này, cảnh báo khẩn đang hoạt động.",
+                    "If you can see this, urgent alerts are working.",
+                );
+                crate::system::notification::show_custom(
+                    title.to_string(),
+                    body.to_string(),
+                    String::new(),
+                );
+                crate::system::sound::play_notification_sound();
+            })
+            .child(t(lang, "Gửi thông báo thử", "Send a test alert"));
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(section_title(t(lang, "Từ khóa khẩn", "Urgent keywords"), pal))
+            .child(toggle_row(
+                "set-urgent-enabled",
+                IconKind::Bell,
+                t(lang, "Báo nổi bật tin có từ khóa khẩn", "Highlight messages with urgent keywords"),
+                t(
+                    lang,
+                    "Hiện thông báo 🚨 KHẨN và phát âm báo, kể cả hội thoại đang tắt thông báo hoặc cửa sổ đang mở",
+                    "Shows a 🚨 URGENT alert with sound, even for muted chats or when the window is open",
+                ),
+                cfg.urgent_enabled,
+                false,
+                pal,
+                move |v, window, cx| {
+                    apply_shell_patch(&st_urgent, json!({ "urgent_enabled": v }), Some(window), cx);
+                },
+            ))
+            .child(self.render_phrase_chips(
+                WorkList::Urgent,
+                &cfg.urgent_keywords,
+                t(lang, "Chưa có từ khóa nào.", "No keywords yet."),
+                lang,
+                pal,
+                cx,
+            ))
+            .child(
+                div()
+                    .px(px(2.0))
+                    .text_size(px(11.5))
+                    .text_color(pal.muted)
+                    .child(t(
+                        lang,
+                        "Cụm loại trừ — được bỏ qua trước khi so khớp (tránh bắt nhầm “xin lỗi” thành “lỗi”). So khớp không phân biệt hoa thường nhưng giữ dấu: “lỗi” không khớp “lời”.",
+                        "Exclusions are removed before matching. Matching ignores case but keeps Vietnamese diacritics.",
+                    )),
+            )
+            .child(self.render_phrase_chips(
+                WorkList::Exclude,
+                &cfg.urgent_excludes,
+                t(lang, "Không có cụm loại trừ.", "No exclusions."),
+                lang,
+                pal,
+                cx,
+            ))
+            .child(div().h(px(4.0)))
+            .child(section_title(t(lang, "Cảnh báo chờ trả lời", "Reply-wait reminders"), pal))
+            .child(toggle_row(
+                "set-followup-enabled",
+                IconKind::Clock,
+                t(lang, "Nhắc khi nhóm chờ mình trả lời", "Remind me when a group waits for my reply"),
+                t(
+                    lang,
+                    "Tin của người khác trong nhóm theo dõi chưa được bạn trả lời quá thời gian dưới đây → nhắc 1 lần. Bạn gửi bất kỳ tin nào trong nhóm là hết chờ.",
+                    "If a message in a watched group has no reply from you after the time below, you get one reminder. Any message you send in the group clears it.",
+                ),
+                cfg.followup_enabled,
+                false,
+                pal,
+                move |v, window, cx| {
+                    apply_shell_patch(&st_follow, json!({ "followup_enabled": v }), Some(window), cx);
+                },
+            ))
+            .child(minutes_row)
+            .child(
+                div()
+                    .px(px(2.0))
+                    .text_size(px(11.5))
+                    .text_color(pal.muted)
+                    .child(t(
+                        lang,
+                        "Theo dõi nhóm có tên chứa một trong các cụm sau (để trống = mọi nhóm):",
+                        "Watch groups whose name contains any of these (empty = all groups):",
+                    )),
+            )
+            .child(self.render_phrase_chips(
+                WorkList::Followup,
+                &cfg.followup_name_patterns,
+                t(lang, "Đang theo dõi mọi nhóm.", "Watching all groups."),
+                lang,
+                pal,
+                cx,
+            ))
+            .child(toggle_row(
+                "set-followup-office",
+                IconKind::Sun,
+                t(lang, "Chỉ nhắc trong giờ hành chính", "Only during office hours"),
+                t(
+                    lang,
+                    "Thứ 2 – Thứ 6, 7:00 – 18:00 theo giờ máy",
+                    "Monday – Friday, 7:00 – 18:00 local time",
+                ),
+                cfg.followup_office_hours,
+                !cfg.followup_enabled,
+                pal,
+                move |v, window, cx| {
+                    apply_shell_patch(
+                        &st_office,
+                        json!({ "followup_office_hours": v }),
+                        Some(window),
+                        cx,
+                    );
+                },
+            ))
+            .child(
+                div()
+                    .pt(px(8.0))
+                    .border_t_1()
+                    .border_color(pal.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(test_btn)
+                    .child(
+                        div()
+                            .id("set-work-reset")
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .rounded(px(7.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.accent_fg)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.accent_soft))
+                            .on_click(move |_, window, cx| {
+                                apply_shell_patch(
+                                    &st_reset,
+                                    json!({
+                                        "urgent_keywords": window_state::default_urgent_keywords(),
+                                        "urgent_excludes": window_state::default_urgent_excludes(),
+                                        "followup_name_patterns": window_state::default_followup_patterns(),
+                                        "followup_minutes": 15,
+                                    }),
+                                    Some(window),
+                                    cx,
+                                );
+                            })
+                            .child(icon(IconKind::RotateCw, 12.5, pal.accent_fg))
+                            .child(t(lang, "Khôi phục mặc định", "Reset defaults")),
+                    ),
+            )
+            .into_any_element()
+    }
 
     fn render_quick_reply_tab(
         &self,
@@ -4047,6 +4480,7 @@ impl Render for SettingsModalView {
             }
             SettingsTab::Sound => self.render_sound_tab(lang, &cfg, pal, cx),
             SettingsTab::QuickReply => self.render_quick_reply_tab(lang, &cfg, pal, cx),
+            SettingsTab::Work => self.render_work_tab(lang, &cfg, pal, cx),
             SettingsTab::System => self.render_system_tab(lang, &cfg, &update_state, pal, cx),
         };
 

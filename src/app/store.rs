@@ -157,6 +157,8 @@ pub struct AppStore {
     pub update_state: crate::system::updater::UpdateState,
     pub sync_open: bool,
     pub storage_modal_open: bool,
+    /// AllinOne · Đường dẫn ảnh chờ gửi đang mở trong trình che thông tin (`None` = đóng).
+    pub redact_target: Option<String>,
     /// Mở modal Quản lý tương tác (`Some(0)` = Bạn bè, `Some(1)` = Nhóm).
     pub contact_manager_open: Option<usize>,
     pub sync_msg: String,
@@ -389,6 +391,7 @@ impl AppStore {
             update_state: crate::system::updater::UpdateState::default(),
             sync_open: false,
             storage_modal_open: false,
+            redact_target: None,
             contact_manager_open: None,
             sync_msg: String::new(),
             sync_progress: SyncProgress::default(),
@@ -677,6 +680,7 @@ impl AppStore {
         self.profile_modal_open = false;
         self.contact_manager_open = None;
         self.storage_modal_open = false;
+        self.redact_target = None;
         self.select_mode = false;
         self.selected_msgs.clear();
         self.forward_for = None;

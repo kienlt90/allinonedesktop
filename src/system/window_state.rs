@@ -143,6 +143,55 @@ pub struct ShellSettings {
     pub allow_unencrypted_storage: bool,
     /// Bật hiển thị trạng thái "Đã xem" trên tài khoản để đồng bộ trạng thái đã xem với đối phương (mặc định `true`).
     pub account_display_seen: bool,
+    /// AllinOne · Công việc: báo nổi bật khi tin chứa từ khóa khẩn (kể cả hội thoại tắt thông báo).
+    pub urgent_enabled: bool,
+    /// Danh sách từ khóa khẩn (so khớp không phân biệt hoa thường, giữ nguyên dấu).
+    pub urgent_keywords: Vec<String>,
+    /// Cụm từ loại trừ trước khi so khớp (vd "xin lỗi" để không bắt nhầm từ "lỗi").
+    pub urgent_excludes: Vec<String>,
+    /// AllinOne · Công việc: nhắc khi tin trong nhóm theo dõi chưa được mình trả lời.
+    pub followup_enabled: bool,
+    /// Số phút chờ trước khi nhắc.
+    pub followup_minutes: u32,
+    /// Theo dõi nhóm có tên chứa một trong các cụm này (rỗng = mọi nhóm).
+    pub followup_name_patterns: Vec<String>,
+    /// Chỉ nhắc trong giờ hành chính (Thứ 2–Thứ 6, 7:00–18:00 giờ máy).
+    pub followup_office_hours: bool,
+}
+
+pub fn default_urgent_keywords() -> Vec<String> {
+    ["lỗi", "gấp", "không vào được", "treo máy", "khẩn", "sự cố"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+pub fn default_urgent_excludes() -> Vec<String> {
+    ["xin lỗi", "lỗi lầm"].iter().map(|s| s.to_string()).collect()
+}
+
+pub fn default_followup_patterns() -> Vec<String> {
+    ["BV", "Bệnh viện", "TTYT", "Trung tâm Y tế", "PKĐK", "Phòng khám"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// Chuẩn hoá một danh sách cụm từ do người dùng nhập: bỏ trống, cắt 60 ký tự, bỏ trùng, tối đa `max`.
+fn clean_phrase_list(v: &serde_json::Value, max: usize) -> Option<Vec<String>> {
+    let arr = v.as_array()?;
+    let mut out: Vec<String> = Vec::new();
+    for x in arr.iter().filter_map(|x| x.as_str()) {
+        let t: String = x.trim().chars().take(60).collect();
+        if t.is_empty() || out.iter().any(|o| o.to_lowercase() == t.to_lowercase()) {
+            continue;
+        }
+        out.push(t);
+        if out.len() >= max {
+            break;
+        }
+    }
+    Some(out)
 }
 
 pub fn default_quick_react_bar() -> Vec<String> {
@@ -184,6 +233,13 @@ impl Default for ShellSettings {
             download_dir: String::new(),
             allow_unencrypted_storage: false,
             account_display_seen: true,
+            urgent_enabled: true,
+            urgent_keywords: default_urgent_keywords(),
+            urgent_excludes: default_urgent_excludes(),
+            followup_enabled: true,
+            followup_minutes: 15,
+            followup_name_patterns: default_followup_patterns(),
+            followup_office_hours: true,
         }
     }
 }
@@ -220,7 +276,10 @@ impl ShellSettings {
                 | "hide_seen"
                 | "quick_reply_enabled"
                 | "allow_unencrypted_storage"
-                | "account_display_seen" => {
+                | "account_display_seen"
+                | "urgent_enabled"
+                | "followup_enabled"
+                | "followup_office_hours" => {
                     let Some(b) = v.as_bool() else { continue };
                     match k.as_str() {
                         "send_on_enter" => out.send_on_enter = b,
@@ -237,6 +296,9 @@ impl ShellSettings {
                         "hide_seen" => out.hide_seen = b,
                         "allow_unencrypted_storage" => out.allow_unencrypted_storage = b,
                         "account_display_seen" => out.account_display_seen = b,
+                        "urgent_enabled" => out.urgent_enabled = b,
+                        "followup_enabled" => out.followup_enabled = b,
+                        "followup_office_hours" => out.followup_office_hours = b,
                         _ => out.quick_reply_enabled = b,
                     }
                 }
@@ -293,6 +355,26 @@ impl ShellSettings {
                             .filter(|s| !s.is_empty())
                             .take(5)
                             .collect();
+                    }
+                }
+                "urgent_keywords" => {
+                    if let Some(list) = clean_phrase_list(v, 30) {
+                        out.urgent_keywords = list;
+                    }
+                }
+                "urgent_excludes" => {
+                    if let Some(list) = clean_phrase_list(v, 30) {
+                        out.urgent_excludes = list;
+                    }
+                }
+                "followup_name_patterns" => {
+                    if let Some(list) = clean_phrase_list(v, 30) {
+                        out.followup_name_patterns = list;
+                    }
+                }
+                "followup_minutes" => {
+                    if let Some(n) = v.as_u64() {
+                        out.followup_minutes = n.clamp(1, 240) as u32;
                     }
                 }
                 "quick_react_default" => {
@@ -858,6 +940,13 @@ mod tests {
             download_dir: String::new(),
             allow_unencrypted_storage: false,
             account_display_seen: true,
+            urgent_enabled: true,
+            urgent_keywords: default_urgent_keywords(),
+            urgent_excludes: default_urgent_excludes(),
+            followup_enabled: true,
+            followup_minutes: 15,
+            followup_name_patterns: default_followup_patterns(),
+            followup_office_hours: true,
         };
         let json = serde_json::to_string(&s).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
