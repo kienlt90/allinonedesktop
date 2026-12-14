@@ -1492,6 +1492,23 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                 let preview = api::preview_text(&m);
                 let urgent_kw = system::worktools::urgent_keyword_for(&preview)
                     .or_else(|| system::worktools::urgent_keyword_for(&m.text));
+                // Luôn báo trong app (toast đỏ) — vẫn thấy được kể cả khi Windows/macOS chặn
+                // thông báo hệ thống của AllinOne.
+                if let Some(kw) = urgent_kw.as_deref() {
+                    tracing::info!("[work] tin khẩn khớp từ khoá «{kw}» · thread={tid}");
+                    let tname_toast = found_thread
+                        .as_ref()
+                        .map(|t| t.0.clone())
+                        .filter(|n| !n.trim().is_empty())
+                        .unwrap_or_else(|| sender.clone());
+                    let lang = store.read(cx).lang();
+                    let toast_msg = if lang.is_en() {
+                        format!("🚨 Urgent [{kw}] · {tname_toast}")
+                    } else {
+                        format!("🚨 Tin khẩn [{kw}] · {tname_toast}")
+                    };
+                    store.update(cx, |s, cx| s.show_toast(toast_msg, true, cx));
+                }
                 let tid_noti = tid.clone();
                 match found_thread {
                     Some((tname, _muted, t_group))

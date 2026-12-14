@@ -11,7 +11,16 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use unicode_normalization::UnicodeNormalization;
+
 use super::window_state::{self, ShellSettings};
+
+/// Chuẩn hoá để so khớp tiếng Việt: NFC (gõ Unikey/Telex/macOS/điện thoại có thể ra NFD —
+/// "ấ" = "a" + dấu mũ + dấu sắc rời) + chữ thường + gộp khoảng trắng.
+pub fn norm(s: &str) -> String {
+    let nfc: String = s.nfc().collect::<String>().to_lowercase();
+    nfc.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 
 // ---------------------------------------------------------------------------
 // 1. Từ khóa khẩn
@@ -23,9 +32,9 @@ pub fn urgent_match(keywords: &[String], excludes: &[String], text: &str) -> Opt
     if keywords.is_empty() || text.trim().is_empty() {
         return None;
     }
-    let mut hay = text.to_lowercase();
+    let mut hay = norm(text);
     for ex in excludes {
-        let ex = ex.trim().to_lowercase();
+        let ex = norm(ex);
         if !ex.is_empty() {
             hay = hay.replace(&ex, " ");
         }
@@ -34,7 +43,7 @@ pub fn urgent_match(keywords: &[String], excludes: &[String], text: &str) -> Opt
         .iter()
         .map(|k| k.trim())
         .filter(|k| !k.is_empty())
-        .find(|k| hay.contains(&k.to_lowercase()))
+        .find(|k| hay.contains(&norm(k)))
         .map(|k| k.to_string())
 }
 
@@ -80,8 +89,8 @@ pub fn is_watched(patterns: &[String], thread_name: &str, is_group: bool) -> boo
     if pats.is_empty() {
         return true;
     }
-    let name = thread_name.to_lowercase();
-    !name.is_empty() && pats.iter().any(|p| name.contains(p))
+    let name = norm(thread_name);
+    !name.is_empty() && pats.iter().any(|p| name.contains(&norm(p)))
 }
 
 #[derive(Default)]
@@ -307,6 +316,15 @@ mod tests {
         assert_eq!(urgent_match(&kw, &ex, "Cảm ơn lời góp ý, lối đi bên trái, gập lại"), None);
         // Vẫn bắt khi câu có cả "xin lỗi" lẫn lỗi thật.
         assert_eq!(urgent_match(&kw, &ex, "Xin lỗi làm phiền, HIS đang lỗi"), Some("lỗi".into()));
+    }
+
+    #[test]
+    fn urgent_matches_decomposed_unicode_from_other_keyboards() {
+        let kw = s(&["gấp", "treo máy"]);
+        // "gấp" dạng NFD: g + a + U+0302 (mũ) + U+0301 (sắc) + p
+        let nfd = "Anh ơi g\u{0061}\u{0302}\u{0301}p nhé";
+        assert_eq!(urgent_match(&kw, &[], nfd), Some("gấp".into()));
+        assert_eq!(urgent_match(&kw, &[], "PC   TREO    MÁY rồi"), Some("treo máy".into()));
     }
 
     #[test]

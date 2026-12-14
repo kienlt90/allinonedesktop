@@ -10,7 +10,7 @@ exclude = [
 
 [package]
 name = "allinone"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2021"
 description = "AllinOne - personal desktop messaging client (fork of Zalux, GPL-3.0)"
 license = "GPL-3.0-only"
@@ -29,6 +29,7 @@ reqwest = { version = "0.12", default-features = false, features = ["default-tls
 ring = "0.17"
 sha2 = "0.10"
 semver = "1"
+unicode-normalization = "0.1"
 time = { version = "0.3", features = ["local-offset", "formatting", "macros"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

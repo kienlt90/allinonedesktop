@@ -450,8 +450,10 @@ pub fn notify_urgent(msg: IncomingMessage, keyword: &str) {
         }
     };
     if !cfg.notifications {
+        tracing::warn!("[work] tin khẩn: thông báo hệ thống đang TẮT trong Cài đặt → chỉ hiện trong app");
         return;
     }
+    tracing::info!("[work] gửi thông báo hệ thống tin khẩn · thread={}", msg.thread_id);
     let req = NotificationRequest {
         dbus_id: dbus_id(&msg.thread_id, &format!("urgent:{preview}")),
         title: title.chars().take(120).collect(),
@@ -598,17 +600,23 @@ fn show(req: &NotificationRequest) {
                 _ => {}
             });
         }
-        Err(e) => debug!("[shell] Windows toast lỗi ({e:?}) — bỏ qua"),
+        Err(e) => {
+            debug!("[shell] Windows toast lỗi ({e:?}) — bỏ qua");
+            tracing::warn!("[shell] Windows toast lỗi: {e:?}");
+        }
     }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn show(req: &NotificationRequest) {
-    let _ = notify_rust::Notification::new()
+    if let Err(e) = notify_rust::Notification::new()
         .appname("AllinOne")
         .summary(&req.title)
         .body(&req.body)
-        .show();
+        .show()
+    {
+        tracing::warn!("[shell] macOS notification lỗi: {e:?}");
+    }
 }
 
 /// Đưa `system-event open-thread` thẳng vào event pump (bỏ qua raise window)
