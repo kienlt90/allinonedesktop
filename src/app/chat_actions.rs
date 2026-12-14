@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gpui::{App, AsyncApp, Context, Entity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity};
 use serde_json::{json, Value};
 
 use crate::api;
@@ -2569,6 +2569,53 @@ pub fn send_quick_like(store: Entity<AppStore>, cx: &mut App) {
 }
 
 /// Đọc ảnh hoặc danh sách tệp từ clipboard và đưa vào thanh đính kèm preview.
+/// AllinOne · Chụp màn hình (công cụ có sẵn của Windows/macOS) → đính kèm vào tin đang soạn →
+/// mở luôn trình chỉnh sửa ảnh để che / vẽ / ghi chú trước khi gửi.
+pub fn capture_screenshot(store: Entity<AppStore>, window: &mut gpui::Window, cx: &mut App) {
+    let lang = store.read(cx).lang();
+    if store.read(cx).active.is_none() {
+        store.update(cx, |s, cx| {
+            s.show_toast(
+                i18n::t(lang, "Mở một hội thoại trước khi chụp màn hình", "Open a chat before taking a screenshot"),
+                false,
+                cx,
+            );
+        });
+        return;
+    }
+    let handle = window.window_handle();
+    window.minimize_window();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        // Đợi cửa sổ thu nhỏ hẳn để không lọt vào ảnh chụp.
+        cx.background_executor()
+            .timer(std::time::Duration::from_millis(450))
+            .await;
+        let res = spawn_bg(async move {
+            tokio::task::spawn_blocking(crate::system::screenshot::capture_interactive)
+                .await
+                .map_err(|e| e.to_string())?
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+        let _ = cx.update_window(handle, |_, window, _| window.activate_window());
+        cx.update(|cx| match res {
+            Ok(Some(path)) => {
+                queue_pending_files(store.clone(), vec![path.clone()], cx);
+                store.update(cx, |s, cx| {
+                    if s.pending_attachments.iter().any(|a| a.path == path) {
+                        s.redact_target = Some(path);
+                    }
+                    cx.notify();
+                });
+            }
+            Ok(None) => {}
+            Err(e) => store.update(cx, |s, cx| s.show_toast(e, true, cx)),
+        });
+    })
+    .detach();
+}
+
 pub fn paste_clipboard_media(store: Entity<AppStore>, explicit: bool, cx: &mut App) {
     if store.read(cx).active.is_none() {
         return;

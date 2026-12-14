@@ -1480,8 +1480,8 @@ impl ComposerView {
                         .hover(|s| s.bg(hexa(0xff6a3d, 0.9)))
                         .tooltip(move |window, cx| {
                             Tooltip::new(crate::i18n::tr(
-                                "Che họ tên, mã BN, số thẻ BHYT… trước khi gửi",
-                                "Hide names, patient IDs… before sending",
+                                "Sửa ảnh: che họ tên/mã BN, vẽ mũi tên, ghi chú",
+                                "Edit: hide names/IDs, draw arrows, add text",
                             ))
                             .build(window, cx)
                         })
@@ -1493,8 +1493,8 @@ impl ComposerView {
                                 cx.notify();
                             });
                         })
-                        .child(icon(IconKind::Shield, 10.0, hex(0xffffff)))
-                        .child(t(lang, "Che", "Hide")),
+                        .child(icon(IconKind::Edit, 10.0, hex(0xffffff)))
+                        .child(t(lang, "Sửa", "Edit")),
                 )
             } else {
                 None
@@ -2391,6 +2391,7 @@ impl ComposerView {
 
         let store_img = self.store.clone();
         let store_file = self.store.clone();
+        let store_shot = self.store.clone();
 
         let kbd_hint = if send_on_enter {
             t(
@@ -2489,6 +2490,16 @@ impl ComposerView {
                 false,
                 Box::new(move |_, cx| {
                     chat_actions::pick_image(store_img.clone(), cx);
+                }),
+            ))
+            // AllinOne · Chụp màn hình → đính kèm + mở trình chỉnh sửa ảnh
+            .child(tool_btn(
+                "tool-screenshot",
+                t(lang, "Chụp màn hình (khoanh vùng, che, vẽ, ghi chú)", "Screenshot (select, redact, annotate)"),
+                IconKind::Camera,
+                false,
+                Box::new(move |window, cx| {
+                    chat_actions::capture_screenshot(store_shot.clone(), window, cx);
                 }),
             ))
             // 3. Gửi tệp (chọn nhiều)
