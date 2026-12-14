@@ -8,7 +8,7 @@ Bản build cá nhân cho Windows của **kienlt90**, sửa đổi từ mã ngu�
 - Thư mục dữ liệu riêng `%APPDATA%\allinone.desktop`, mục khoá riêng trong Windows Credential Manager (không dùng chung với Zalux).
 - AppUserModelID `kienlt90.allinone`, mutex 1-instance riêng, bộ cài Inno Setup riêng (AppId mới).
 - Trình cập nhật trỏ về repo này (không tự tải bản Zalux gốc).
-- Chỉ giữ workflow build Windows chạy tay (`Actions → Build AllinOne (Windows) → Run workflow`).
+- Workflow build chạy tay cho Windows + macOS (`Actions → Build AllinOne (Windows + macOS) → Run workflow`).
 
 Phần giao thức, mã hoá, lưu phiên giữ nguyên như bản gốc.
 

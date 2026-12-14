@@ -1,7 +1,7 @@
 //! Bộ tự cập nhật thuần Rust (Phương án 1) cho AllinOne đa nền tảng (Linux / Windows / macOS).
 //!
 //! Quy trình an toàn:
-//! 1. Đọc `latest.json` từ GitHub Releases (`kienlt90/allinone-desktop`), có fallback nhẹ sang
+//! 1. Đọc `latest.json` từ GitHub Releases (`kienlt90/allinonedesktop`), có fallback nhẹ sang
 //!    GitHub Releases API nếu bản phát hành chưa kèm `latest.json`.
 //! 2. So sánh phiên bản theo chuẩn SemVer (`semver::Version`).
 //! 3. Tải bản đầy đủ cho đúng OS/kiến trúc vào thư mục tạm (`<data_dir>/updates/`) với tiến
@@ -28,16 +28,16 @@ use sha2::{Digest, Sha256};
 
 use crate::system::window_state;
 
-pub const GITHUB_REPO: &str = "kienlt90/allinone-desktop";
-pub const GITHUB_URL: &str = "https://github.com/kienlt90/allinone-desktop";
-pub const RELEASES_URL: &str = "https://github.com/kienlt90/allinone-desktop/releases";
-pub const ISSUES_URL: &str = "https://github.com/kienlt90/allinone-desktop/issues";
+pub const GITHUB_REPO: &str = "kienlt90/allinonedesktop";
+pub const GITHUB_URL: &str = "https://github.com/kienlt90/allinonedesktop";
+pub const RELEASES_URL: &str = "https://github.com/kienlt90/allinonedesktop/releases";
+pub const ISSUES_URL: &str = "https://github.com/kienlt90/allinonedesktop/issues";
 pub const LATEST_MANIFEST_URL: &str =
-    "https://github.com/kienlt90/allinone-desktop/releases/latest/download/latest.json";
+    "https://github.com/kienlt90/allinonedesktop/releases/latest/download/latest.json";
 pub const LATEST_API_URL: &str =
-    "https://api.github.com/repos/kienlt90/allinone-desktop/releases/latest";
+    "https://api.github.com/repos/kienlt90/allinonedesktop/releases/latest";
 pub const RELEASES_API_URL: &str =
-    "https://api.github.com/repos/kienlt90/allinone-desktop/releases?per_page=15";
+    "https://api.github.com/repos/kienlt90/allinonedesktop/releases?per_page=15";
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -1101,13 +1101,13 @@ mod tests {
     #[test]
     fn download_url_allowlist_blocks_http_and_untrusted_hosts() {
         assert!(is_allowed_download_url(
-            "https://github.com/kienlt90/allinone-desktop/releases/download/v2.0.0/zalux.AppImage"
+            "https://github.com/kienlt90/allinonedesktop/releases/download/v2.0.0/zalux.AppImage"
         ));
         assert!(is_allowed_download_url(
             "https://objects.githubusercontent.com/github-production-release-asset/foo"
         ));
         assert!(!is_allowed_download_url(
-            "http://github.com/kienlt90/allinone-desktop/releases/download/v2.0.0/zalux.AppImage"
+            "http://github.com/kienlt90/allinonedesktop/releases/download/v2.0.0/zalux.AppImage"
         ));
         assert!(!is_allowed_download_url(
             "https://github.com/evil-user/zalux-r/releases/download/v2.0.0/zalux.AppImage"
@@ -1141,7 +1141,7 @@ mod tests {
             "pub_date": "2026-12-09T12:00:00Z",
             "platforms": {
                 "linux-x86_64-appimage": {
-                    "url": "https://github.com/kienlt90/allinone-desktop/releases/download/v2.1.0/AllinOne-2.1.0-x86_64.AppImage",
+                    "url": "https://github.com/kienlt90/allinonedesktop/releases/download/v2.1.0/AllinOne-2.1.0-x86_64.AppImage",
                     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                     "sig": "AAAA",
                     "size": 25000000
@@ -1158,7 +1158,7 @@ mod tests {
         assert!(missing_plat.asset_url.is_none());
         assert_eq!(
             missing_plat.release_url,
-            "https://github.com/kienlt90/allinone-desktop/releases/tag/v2.1.0"
+            "https://github.com/kienlt90/allinonedesktop/releases/tag/v2.1.0"
         );
 
         let bad_json = r#"{

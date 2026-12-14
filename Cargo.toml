@@ -15,7 +15,7 @@ edition = "2021"
 description = "AllinOne - personal desktop messaging client (fork of Zalux, GPL-3.0)"
 license = "GPL-3.0-only"
 authors = ["kienlt90", "Zalux Contributors"]
-repository = "https://github.com/kienlt90/allinone-desktop"
+repository = "https://github.com/kienlt90/allinonedesktop"
 
 [dependencies]
 mimalloc = { version = "0.1", default-features = false }
