@@ -913,6 +913,25 @@ mod tests {
 
     // --- Yêu cầu slice settings: test serialize đúng hình dạng file JSON ---
     #[test]
+    fn work_settings_patch_cleans_lists_and_clamps_minutes() {
+        let base = ShellSettings::default();
+        let next = base.merged_with_patch(&serde_json::json!({
+            "urgent_keywords": ["  gấp ", "", "GẤP", "treo máy"],
+            "followup_minutes": 9999,
+            "followup_enabled": false,
+            "followup_name_patterns": [],
+        }));
+        assert_eq!(next.urgent_keywords, vec!["gấp".to_string(), "treo máy".to_string()]);
+        assert_eq!(next.followup_minutes, 240);
+        assert!(!next.followup_enabled);
+        assert!(next.followup_name_patterns.is_empty());
+        // Thiếu khoá trong file cũ → lấy mặc định (serde default).
+        let old: ShellSettings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert!(old.urgent_enabled);
+        assert_eq!(old.followup_minutes, 15);
+    }
+
+    #[test]
     fn shell_settings_serde_json_roundtrip_keeps_keys() {
         let s = ShellSettings {
             theme: "light".into(),
@@ -951,7 +970,9 @@ mod tests {
         let json = serde_json::to_string(&s).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let obj = v.as_object().unwrap();
-        assert_eq!(obj.len(), 25);
+        assert_eq!(obj.len(), 32);
+        assert_eq!(v["followup_minutes"], 15);
+        assert_eq!(v["urgent_keywords"][0], "lỗi");
         assert_eq!(v["allow_unencrypted_storage"], false);
         assert_eq!(v["account_display_seen"], true);
         assert_eq!(v["theme"], "light");

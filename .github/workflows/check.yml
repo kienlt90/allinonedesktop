@@ -34,9 +34,15 @@ jobs:
             libfontconfig1-dev libasound2-dev libopus-dev libdbus-1-dev libssl-dev \
             cmake pkg-config
       - name: cargo check
-        run: cargo check --bin allinone --tests 2>&1 | tee check.log
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check --bin allinone --tests 2>&1 | tee check.log
       - name: Unit tests (AllinOne work tools + redact + existing)
-        run: cargo test --bin allinone -- --skip live 2>&1 | tail -60
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --bin allinone -- --skip live 2>&1 | tail -80
       - name: Upload check log
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
