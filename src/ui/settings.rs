@@ -3077,8 +3077,16 @@ impl SettingsModalView {
             UpdatePhase::Idle => (
                 t(
                     lang,
-                    "Sẵn sàng kiểm tra phiên bản mới",
-                    "Ready to check for updates",
+                    if updater::SELF_UPDATE_ENABLED {
+                        "Sẵn sàng kiểm tra phiên bản mới"
+                    } else {
+                        "Bản cá nhân không tự cập nhật · bấm “Tải bản mới” để mở trang build"
+                    },
+                    if updater::SELF_UPDATE_ENABLED {
+                        "Ready to check for updates"
+                    } else {
+                        "Personal build: no auto-update · click “Get new build”"
+                    },
                 )
                 .to_string(),
                 pal.muted,
@@ -3300,7 +3308,9 @@ impl SettingsModalView {
                 .child(t(lang, "Khởi động lại", "Restart"))
                 .into_any_element(),
             UpdatePhase::Idle | UpdatePhase::UpToDate | UpdatePhase::Error(_) => {
-                let label = if matches!(upd.phase, UpdatePhase::Error(_)) {
+                let label = if !updater::SELF_UPDATE_ENABLED {
+                    t(lang, "Tải bản mới", "Get new build")
+                } else if matches!(upd.phase, UpdatePhase::Error(_)) {
                     t(lang, "Thử lại", "Retry")
                 } else {
                     t(lang, "Kiểm tra", "Check")
@@ -3328,7 +3338,15 @@ impl SettingsModalView {
                         cx.stop_propagation();
                         updater_actions::check_for_updates_now(st_check.clone(), true, cx);
                     })
-                    .child(icon(IconKind::RotateCw, 13.0, pal.text2))
+                    .child(icon(
+                        if updater::SELF_UPDATE_ENABLED {
+                            IconKind::RotateCw
+                        } else {
+                            IconKind::ExternalLink
+                        },
+                        13.0,
+                        pal.text2,
+                    ))
                     .child(label)
                     .into_any_element()
             }
@@ -3337,7 +3355,8 @@ impl SettingsModalView {
         let latest_ver_raw = upd
             .available_version()
             .map(ToString::to_string)
-            .or_else(|| upd.latest_known_version.clone());
+            .or_else(|| upd.latest_known_version.clone())
+            .filter(|_| updater::SELF_UPDATE_ENABLED);
         let latest_is_newer = latest_ver_raw
             .as_deref()
             .is_some_and(|v| updater::is_newer_version(updater::CURRENT_VERSION, v));

@@ -29,6 +29,11 @@ use sha2::{Digest, Sha256};
 use crate::system::window_state;
 
 pub const GITHUB_REPO: &str = "kienlt90/allinonedesktop";
+/// AllinOne bản cá nhân: repo private, không phát hành Release → tắt tự cập nhật.
+/// Bản mới được tải thủ công từ trang build GitHub Actions.
+pub const SELF_UPDATE_ENABLED: bool = false;
+pub const MANUAL_DOWNLOAD_URL: &str =
+    "https://github.com/kienlt90/allinonedesktop/actions/workflows/build.yml";
 pub const GITHUB_URL: &str = "https://github.com/kienlt90/allinonedesktop";
 pub const RELEASES_URL: &str = "https://github.com/kienlt90/allinonedesktop/releases";
 pub const ISSUES_URL: &str = "https://github.com/kienlt90/allinonedesktop/issues";

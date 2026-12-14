@@ -10,7 +10,7 @@ exclude = [
 
 [package]
 name = "allinone"
-version = "1.1.1"
+version = "1.2.0"
 edition = "2021"
 description = "AllinOne - personal desktop messaging client (fork of Zalux, GPL-3.0)"
 license = "GPL-3.0-only"

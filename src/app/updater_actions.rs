@@ -15,6 +15,9 @@ pub fn start_background_update_check(store: Entity<AppStore>, cx: &mut App) {
         updater::cleanup_stale_update_files();
     });
 
+    if !updater::SELF_UPDATE_ENABLED {
+        return;
+    }
     cx.spawn(async move |cx: &mut AsyncApp| {
         cx.background_executor()
             .timer(Duration::from_secs(12))
@@ -47,6 +50,12 @@ pub fn start_background_update_check(store: Entity<AppStore>, cx: &mut App) {
 
 /// Kiểm tra bản cập nhật mới từ GitHub Releases (`manual = true` khi người dùng bấm nút).
 pub fn check_for_updates_now(store: Entity<AppStore>, manual: bool, cx: &mut App) {
+    if !updater::SELF_UPDATE_ENABLED {
+        if manual {
+            crate::app::open_external(updater::MANUAL_DOWNLOAD_URL);
+        }
+        return;
+    }
     if store.read(cx).update_state.is_busy() {
         return;
     }
