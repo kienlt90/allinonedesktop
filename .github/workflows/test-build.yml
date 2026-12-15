@@ -1,0 +1,228 @@
+name: Test build (nhanh, 1 nền tảng)
+
+# Bản THỬ để test nhanh: profile `fast` (không LTO, codegen-units=16), bỏ bước chạy unit test,
+# chỉ 1 nền tảng. Push lên nhánh `test/**` → build Windows; chạy tay để chọn macOS.
+# Bản phát hành chính thức vẫn dùng workflow "Build AllinOne" (profile release) trên nhánh main.
+on:
+  push:
+    branches: ['test/**']
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Nền tảng"
+        type: choice
+        options: [windows, macos-arm64]
+        default: windows
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: TEST Windows (fast profile, Setup.exe)
+    if: github.event_name == 'push' || inputs.platform == 'windows'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+          key: windows-fast
+      - name: Ensure Strawberry Perl, NASM, CMake & Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+            choco install cmake --installargs 'ADD_CMAKE_TO_PATH=System' -y
+          }
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            if (-not (Test-Path "C:\Program Files\NASM\nasm.exe")) {
+              choco install nasm -y
+            }
+          }
+          if (Test-Path "C:\Program Files\NASM") {
+            "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+          if (-not (Test-Path "C:\Strawberry\perl\bin\perl.exe")) {
+            choco install strawberryperl -y
+          }
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y
+          }
+          # Strawberry Perl must precede Git's MSYS /usr/bin/perl so openssl-src Configure VC-WIN64A succeeds.
+          # Do NOT add C:\Strawberry\c\bin (contains MinGW gcc/windres/gmake which conflicts with MSVC).
+          "C:\Strawberry\perl\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Configure MSVC x64 Developer Environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      - name: Exclude build directories from Windows Defender (faster Cargo I/O)
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo" -ErrorAction SilentlyContinue
+          } catch {}
+      - name: Build release binary (AllinOne)
+        shell: pwsh
+        env:
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+        run: |
+          perl -v
+          cmake --version
+          cargo build --profile fast --bin allinone
+      - name: Fetch pinned FFmpeg essentials for Windows (ffmpeg.exe + ffprobe.exe)
+        shell: pwsh
+        run: |
+          $ffmpegUrl = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip"
+          $expectedSha256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+          $zipPath = Join-Path $env:RUNNER_TEMP "ffmpeg-win64-essentials.zip"
+          $extractDir = Join-Path $env:RUNNER_TEMP "ffmpeg-win64-extract"
+
+          Invoke-WebRequest -Uri $ffmpegUrl -OutFile $zipPath -UseBasicParsing
+          $actualSha256 = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "FFmpeg SHA-256 mismatch! expected=$expectedSha256 actual=$actualSha256"
+          }
+
+          if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+
+          $ffmpegExe = Get-ChildItem -Path $extractDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          $ffprobeExe = Get-ChildItem -Path $extractDir -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          $ffmpegLic = Get-ChildItem -Path $extractDir -Recurse -Filter "LICENSE" | Select-Object -First 1
+          if (-not $ffmpegExe -or -not $ffprobeExe) {
+            throw "ffmpeg.exe or ffprobe.exe not found inside FFmpeg archive"
+          }
+
+          New-Item -ItemType Directory -Force -Path dist/allinone-windows-x64/bin | Out-Null
+          Copy-Item $ffmpegExe.FullName dist/allinone-windows-x64/bin/ffmpeg.exe -Force
+          Copy-Item $ffprobeExe.FullName dist/allinone-windows-x64/bin/ffprobe.exe -Force
+          if ($ffmpegLic) {
+            Copy-Item $ffmpegLic.FullName dist/allinone-windows-x64/bin/FFMPEG-LICENSE.txt -Force
+          }
+      - name: Stage fast build for installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force target/release | Out-Null
+          Copy-Item target/fast/allinone.exe target/release/allinone.exe -Force
+      - name: Package Windows Installer (AllinOne-Setup-x64.exe)
+        shell: pwsh
+        run: |
+          $versionLine = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          $version = $versionLine.Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force -Path dist/allinone-windows-x64/bin | Out-Null
+          if (-not (Test-Path "dist/allinone-windows-x64/bin/ffmpeg.exe") -or -not (Test-Path "dist/allinone-windows-x64/bin/ffprobe.exe")) {
+            throw "Bundled Windows bin/ffmpeg.exe or bin/ffprobe.exe is missing"
+          }
+          Copy-Item target/fast/allinone.exe dist/allinone-windows-x64/allinone.exe -Force
+          Copy-Item assets/zalux.ico dist/allinone-windows-x64/allinone.ico -Force
+          Copy-Item assets/zalux.png dist/allinone-windows-x64/allinone.png -Force
+          Copy-Item LICENSE dist/allinone-windows-x64/LICENSE -Force
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$version" "packaging\windows\allinone.iss"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: TEST-AllinOne-windows-x64
+          path: |
+            dist/AllinOne-Setup-x64.exe
+
+  macos-arm64-test:
+    name: TEST macOS Apple Silicon (fast profile, .dmg)
+    if: inputs.platform == 'macos-arm64'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+          key: macos-arm64-fast
+      - name: Ensure cmake is available (skip unneeded Homebrew source builds)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: |
+          if ! command -v cmake >/dev/null 2>&1; then
+            brew install cmake
+          fi
+          cmake --version
+      - name: Build release binary
+        env:
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+        run: cargo build --profile fast --target aarch64-apple-darwin --bin allinone
+      - name: Assemble AllinOne.app and .dmg
+        run: |
+          VERSION=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          mkdir -p dist/AllinOne.app/Contents/{MacOS,Resources,Frameworks}
+          BIN="dist/AllinOne.app/Contents/MacOS/allinone"
+          cp "target/aarch64-apple-darwin/fast/allinone" "$BIN"
+          cp assets/zalux.png dist/AllinOne.app/Contents/Resources/allinone.png
+
+          # Build multi-resolution Apple .icns icon from assets/zalux.png
+          ICONSET="dist/AllinOne.iconset"
+          mkdir -p "$ICONSET"
+          for sz in 16 32 128 256 512; do
+            sips -z $sz $sz assets/zalux.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
+            sz2=$((sz * 2))
+            sips -z $sz2 $sz2 assets/zalux.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$ICONSET" -o dist/AllinOne.app/Contents/Resources/AllinOne.icns
+          rm -rf "$ICONSET"
+
+          # Bundle libopus.dylib so users don't need Homebrew installed on their Mac
+          OPUS_DYLIB=$(otool -L "$BIN" | awk '/libopus.*\.dylib/ {print $1; exit}')
+          if [ -n "$OPUS_DYLIB" ] && [ -f "$OPUS_DYLIB" ]; then
+            OPUS_NAME=$(basename "$OPUS_DYLIB")
+            cp -L "$OPUS_DYLIB" "dist/AllinOne.app/Contents/Frameworks/$OPUS_NAME"
+            chmod 755 "dist/AllinOne.app/Contents/Frameworks/$OPUS_NAME"
+            install_name_tool -id "@executable_path/../Frameworks/$OPUS_NAME" "dist/AllinOne.app/Contents/Frameworks/$OPUS_NAME"
+            install_name_tool -change "$OPUS_DYLIB" "@executable_path/../Frameworks/$OPUS_NAME" "$BIN"
+          fi
+
+          cat > dist/AllinOne.app/Contents/Info.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>AllinOne</string>
+            <key>CFBundleDisplayName</key><string>AllinOne</string>
+            <key>CFBundleIdentifier</key><string>kienlt90.allinone</string>
+            <key>CFBundleExecutable</key><string>allinone</string>
+            <key>CFBundleIconFile</key><string>AllinOne</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSMicrophoneUsageDescription</key><string>AllinOne uses your microphone for 1-1 and group calls.</string>
+            <key>NSCameraUsageDescription</key><string>AllinOne uses your camera for video calls.</string>
+          </dict>
+          </plist>
+          EOF
+
+          # Mandatory on Apple Silicon after install_name_tool edits
+          codesign --force --deep --sign - dist/AllinOne.app
+
+          mkdir -p dist/dmg-root
+          mv dist/AllinOne.app dist/dmg-root/AllinOne.app
+          ln -s /Applications dist/dmg-root/Applications
+          DMG_SIZE_MB=$(( $(du -sm dist/dmg-root | awk '{print $1}') + 48 ))
+          for attempt in 1 2 3; do
+            if hdiutil create -volname "AllinOne" -srcfolder dist/dmg-root -size "${DMG_SIZE_MB}m" -ov -format UDZO "dist/AllinOne-macos-arm64.dmg"; then
+              break
+            fi
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep 5
+          done
+          rm -rf dist/dmg-root
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: TEST-AllinOne-macos-arm64
+          path: |
+            dist/*.dmg
