@@ -169,6 +169,18 @@ impl FollowupTracker {
     pub fn len(&self) -> usize {
         self.pending.len()
     }
+
+    /// Trạng thái chờ hiện tại: thread_id → (mốc bắt đầu chờ ms, đã quá hạn chưa).
+    pub fn snapshot(&self, cfg: &ShellSettings, now_ms: i64) -> HashMap<String, (i64, bool)> {
+        if !cfg.followup_enabled {
+            return HashMap::new();
+        }
+        let limit = i64::from(cfg.followup_minutes.max(1)) * 60_000;
+        self.pending
+            .values()
+            .map(|p| (p.thread_id.clone(), (p.since_ms, now_ms.saturating_sub(p.since_ms) >= limit)))
+            .collect()
+    }
 }
 
 /// Giờ hành chính: Thứ 2–Thứ 6, 7:00–18:00 theo giờ máy. Không đọc được giờ địa phương → coi là trong giờ.
@@ -194,6 +206,30 @@ static TICKER: OnceLock<()> = OnceLock::new();
 
 fn tracker() -> &'static Mutex<FollowupTracker> {
     TRACKER.get_or_init(|| Mutex::new(FollowupTracker::default()))
+}
+
+/// AllinOne · Cho danh sách hội thoại: nhóm nào đang chờ mình trả lời, đã quá hạn chưa.
+/// Hiển thị không phụ thuộc giờ hành chính (giờ hành chính chỉ áp cho thông báo).
+pub fn pending_snapshot() -> HashMap<String, (i64, bool)> {
+    let cfg = window_state::settings();
+    tracker()
+        .lock()
+        .map(|t| t.snapshot(&cfg, now_ms()))
+        .unwrap_or_default()
+}
+
+pub fn pending_count() -> usize {
+    tracker().lock().map(|t| t.len()).unwrap_or(0)
+}
+
+/// "18 phút" / "2 giờ 05" tính từ `since_ms` tới hiện tại (dùng cho nhãn chờ trên danh sách).
+pub fn waited_label(since_ms: i64) -> String {
+    let m = (now_ms().saturating_sub(since_ms) / 60_000).max(0);
+    if m < 60 {
+        format!("{m}'")
+    } else {
+        format!("{}h{:02}", m / 60, m % 60)
+    }
 }
 
 /// Gọi từ event pump cho **mọi** tin nhắn realtime (kể cả tin của mình).
@@ -572,6 +608,8 @@ mod tests {
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].since_ms, t0, "đếm từ tin đầu tiên chưa trả lời");
         assert!(t.take_overdue(&cfg, t0 + 30 * 60_000).is_empty(), "chỉ nhắc 1 lần");
+        let snap = t.snapshot(&cfg, t0 + 30 * 60_000);
+        assert_eq!(snap.get("g1"), Some(&(t0, true)), "vẫn hiện đỏ trên danh sách tới khi mình trả lời");
         t.on_message(&cfg, "g1", "BV A", true, true, "", "", t0 + 31 * 60_000, t0 + 31 * 60_000);
         assert_eq!(t.len(), 0);
     }

@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, BoxShadow, Context, ElementId, Entity, Focusable, FontWeight, Hsla,
+    Animation, AnimationExt as _, AnyElement, App, AsyncApp, BoxShadow, Context, ElementId, Entity, Focusable, FontWeight, Hsla,
     ImageSource, MouseButton, ObjectFit, ScrollStrategy, SharedString, Subscription,
     ScrollHandle, UniformListScrollHandle, WeakEntity, Window, div, img, point, px, relative,
     uniform_list,
@@ -4545,6 +4545,8 @@ fn render_thread_row(
         && !thread.cloud
         && matches!(thread.presence.as_str(), "online" | "1");
     let has_unread = thread.unread > 0 && !active;
+    // AllinOne · Nhóm đang chờ mình trả lời (Cảnh báo chờ trả lời): cam = đang chờ, đỏ nhấp nháy = quá hạn.
+    let waiting = crate::system::worktools::pending_snapshot().get(&tid).copied();
 
     let avatar_el = render_thread_avatar(store, thread, is_online, pal, cx);
     let st_profile = store.clone();
@@ -4657,6 +4659,30 @@ fn render_thread_row(
     }
     if thread.hidden {
         sub_row = sub_row.child(icon(IconKind::EyeOff, 12.0, pal.amber));
+    }
+    if let Some((since, overdue)) = waiting {
+        let lbl = format!("⏳ {}", crate::system::worktools::waited_label(since));
+        let pill = div()
+            .flex_shrink_0()
+            .px(px(5.0))
+            .rounded(px(6.0))
+            .text_size(px(10.0))
+            .font_weight(FontWeight::BOLD)
+            .text_color(hex(0xffffff))
+            .bg(if overdue { hex(0xe5383b) } else { hex(0xf08c2e) })
+            .child(lbl);
+        if overdue {
+            sub_row = sub_row.child(pill.with_animation(
+                SharedString::from(format!("{id_prefix}-wait-{tid}")),
+                Animation::new(Duration::from_millis(1100)).repeat(),
+                |el, delta| {
+                    let wave = (delta * std::f32::consts::PI).sin();
+                    el.opacity(0.35 + 0.65 * wave)
+                },
+            ));
+        } else {
+            sub_row = sub_row.child(pill);
+        }
     }
     if has_unread {
         let unread_label = format_unread_pill(thread.unread);
@@ -4780,6 +4806,25 @@ fn render_thread_row(
                         s.thread_menu = Some((tid_right.clone(), x, y));
                         cx.notify();
                     });
+                })
+                .when(waiting.is_some_and(|w| w.1), |d| {
+                    // Vạch đỏ nhấp nháy ở mép trái: nhóm đã quá hạn chờ trả lời.
+                    d.child(
+                        div()
+                            .w(px(3.0))
+                            .h(px(36.0))
+                            .flex_shrink_0()
+                            .rounded(px(2.0))
+                            .bg(hex(0xe5383b))
+                            .with_animation(
+                                SharedString::from(format!("{id_prefix}-wbar-{tid}")),
+                                Animation::new(Duration::from_millis(1100)).repeat(),
+                                |el, delta| {
+                                    let wave = (delta * std::f32::consts::PI).sin();
+                                    el.opacity(0.25 + 0.75 * wave)
+                                },
+                            ),
+                    )
                 })
                 .child(avatar_btn)
                 .child(meta_col),

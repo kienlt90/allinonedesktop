@@ -88,6 +88,20 @@ pub struct RootShell {
 
 impl RootShell {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // AllinOne · Làm mới danh sách hội thoại mỗi 20 giây khi có nhóm đang chờ trả lời, để nhãn
+        // "⏳ 18'" và hiệu ứng nhấp nháy đỏ (quá hạn) tự cập nhật dù không có tin mới.
+        {
+            let st_tick = store.clone();
+            cx.spawn(async move |_weak, cx| loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(20))
+                    .await;
+                if crate::system::worktools::pending_count() > 0 {
+                    let _ = st_tick.update(cx, |_, cx| cx.notify());
+                }
+            })
+            .detach();
+        }
         let focus_handle = cx.focus_handle();
 
         let sidebar = cx.new(|cx| sidebar::SidebarView::new(store.clone(), window, cx));
