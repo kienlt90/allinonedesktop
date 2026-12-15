@@ -9,6 +9,7 @@ pub mod common;
 pub mod composer;
 pub mod contacts;
 pub mod features;
+pub mod folders;
 pub mod icons;
 pub mod info;
 pub mod lightbox;
@@ -18,6 +19,7 @@ pub mod menu;
 pub mod modals;
 pub mod picker;
 pub mod profile;
+pub mod quick_switch;
 pub mod rail;
 pub mod reaction;
 pub mod redact;
@@ -26,6 +28,7 @@ pub mod rich;
 pub mod rows;
 pub mod settings;
 pub mod sidebar;
+pub mod split_pane;
 pub mod contact_manager;
 pub mod storage_modal;
 pub mod theme;
@@ -71,6 +74,9 @@ pub struct RootShell {
     lightbox: Entity<lightbox::LightboxView>,
     redact: Entity<redact::RedactView>,
     work_hub: Entity<work_hub::WorkHubView>,
+    folders: Entity<folders::FolderModalView>,
+    quick_switch: Entity<quick_switch::QuickSwitchView>,
+    split_pane: Entity<split_pane::SplitPaneView>,
     modals: Entity<modals::GlobalModalsView>,
     pending_geom: Option<(f64, f64, bool)>,
     geom_save_seq: u64,
@@ -129,6 +135,10 @@ impl RootShell {
         let lightbox = cx.new(|cx| lightbox::LightboxView::new(store.clone(), cx));
         let redact = cx.new(|cx| redact::RedactView::new(store.clone(), cx));
         let work_hub = cx.new(|cx| work_hub::WorkHubView::new(store.clone(), cx));
+        let folders = cx.new(|cx| folders::FolderModalView::new(store.clone(), window, cx));
+        let quick_switch =
+            cx.new(|cx| quick_switch::QuickSwitchView::new(store.clone(), window, cx));
+        let split_pane = cx.new(|cx| split_pane::SplitPaneView::new(store.clone(), window, cx));
         let modals = cx.new(|cx| modals::GlobalModalsView::new(store.clone(), window, cx));
 
         let mut subs = Vec::new();
@@ -257,6 +267,9 @@ impl RootShell {
             lightbox,
             redact,
             work_hub,
+            folders,
+            quick_switch,
+            split_pane,
             modals,
             pending_geom: None,
             geom_save_seq: 0,
@@ -304,6 +317,8 @@ impl RootShell {
                     || s.storage_modal_open
                     || s.redact_target.is_some()
                     || s.work_hub_tab.is_some()
+                    || s.folder_modal.is_some()
+                    || s.quick_switch_open
                     || s.contact_manager_open.is_some()
                     || s.profile_modal_open
                     || s.person_card.is_some()
@@ -412,18 +427,22 @@ impl RootShell {
             return;
         }
 
+        // AllinOne · Ctrl+K: bảng chuyển nhanh hội thoại / lệnh.
         if ctrl_or_cmd && key.eq_ignore_ascii_case("k") {
             if self.store.read(cx).logged_in {
-                self.store.update(cx, |s, cx| {
-                    s.rail_tab = 0;
-                    s.search_open = true;
-                    if s.compact_layout {
-                        s.compact_sidebar_open = true;
-                        s.show_info = false;
-                        s.sidebar_drawer_gen = s.sidebar_drawer_gen.wrapping_add(1);
-                    }
-                    cx.notify();
-                });
+                let already = self.store.read(cx).quick_switch_open;
+                if already {
+                    self.store.update(cx, |s, cx| {
+                        s.quick_switch_open = false;
+                        cx.notify();
+                    });
+                } else {
+                    self.store.update(cx, |s, cx| {
+                        s.close_overlay_modals();
+                        cx.notify();
+                    });
+                    self.quick_switch.update(cx, |v, cx| v.open(window, cx));
+                }
                 cx.stop_propagation();
             }
             return;
@@ -714,7 +733,7 @@ impl Render for RootShell {
             person_card, group_popup_open, create_group_open, invite_group_open,
             group_call_pick_open, group_call_invite_open, profile_modal_open,
             settings_open, sync_open, storage_modal_open, contact_manager_open, lightbox_open,
-            redact_open, work_hub_open) = {
+            redact_open, work_hub_open, folder_modal_open, quick_open, split_open) = {
             let s = self.store.read(cx);
             (
                 s.logged_in,
@@ -743,6 +762,9 @@ impl Render for RootShell {
                 s.lightbox.is_some(),
                 s.redact_target.is_some(),
                 s.work_hub_tab.is_some(),
+                s.folder_modal.is_some(),
+                s.quick_switch_open,
+                s.split.is_some(),
             )
         };
 
@@ -895,6 +917,10 @@ impl Render for RootShell {
                     .overflow_hidden()
                     .child(chat_el),
             );
+            // AllinOne · Khung chia đôi (hội thoại thứ 2) bên phải khung chat chính.
+            if split_open && !is_compact {
+                main_stage = main_stage.child(self.split_pane.clone());
+            }
             if with_info && !info_overlay {
                 main_stage = main_stage.child(info::render_info_panel(&self.info));
             }
@@ -1102,6 +1128,12 @@ impl Render for RootShell {
         // --- AllinOne · Trình che thông tin nhạy cảm trên ảnh chờ gửi (nổi trên lightbox) ---
         if work_hub_open {
             root = root.child(gpui::deferred(work_hub::render_work_hub(&self.work_hub)).with_priority(55));
+        }
+        if folder_modal_open {
+            root = root.child(gpui::deferred(self.folders.clone().into_any_element()).with_priority(58));
+        }
+        if quick_open {
+            root = root.child(gpui::deferred(self.quick_switch.clone().into_any_element()).with_priority(70));
         }
         if redact_open {
             root = root.child(gpui::deferred(redact::render_redact(&self.redact)).with_priority(60));

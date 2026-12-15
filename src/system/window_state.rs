@@ -163,6 +163,81 @@ pub struct ShellSettings {
     pub mention_priority: bool,
     /// AllinOne · Vẫn báo khi được @nhắc trong nhóm đang tắt thông báo.
     pub mention_bypass_mute: bool,
+    /// AllinOne · Thư mục chat tự đặt (chip lọc trên danh sách hội thoại).
+    pub chat_folders: Vec<ChatFolder>,
+}
+
+/// AllinOne · Một thư mục chat: gom hội thoại theo cụm trong tên + hội thoại thêm tay.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatFolder {
+    pub name: String,
+    /// Hội thoại có tên chứa một trong các cụm này (không phân biệt hoa thường/dấu) tự vào thư mục.
+    pub keywords: Vec<String>,
+    /// Hội thoại thêm tay.
+    pub tids: Vec<String>,
+    /// Hội thoại bị loại khỏi thư mục dù tên khớp cụm.
+    pub excluded: Vec<String>,
+}
+
+pub fn default_chat_folders() -> Vec<ChatFolder> {
+    let mk = |name: &str, kws: &[&str]| ChatFolder {
+        name: name.to_string(),
+        keywords: kws.iter().map(|s| s.to_string()).collect(),
+        ..Default::default()
+    };
+    vec![
+        mk("Bệnh viện", &["BV", "Bệnh viện"]),
+        mk("TTYT", &["TTYT", "Trung tâm Y tế"]),
+        mk("Phòng khám", &["PKĐK", "Phòng khám"]),
+        mk("Nội bộ VNPT", &["VNPT"]),
+    ]
+}
+
+/// Chuẩn hoá danh sách thư mục từ patch JSON: tên 1–30 ký tự, không trùng, tối đa 12 thư mục.
+fn clean_chat_folders(v: &serde_json::Value) -> Option<Vec<ChatFolder>> {
+    let arr = v.as_array()?;
+    let ids = |x: Option<&serde_json::Value>| -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for s in x.and_then(|a| a.as_array()).into_iter().flatten().filter_map(|s| s.as_str()) {
+            let s = s.trim();
+            if !s.is_empty() && s.len() <= 64 && !out.iter().any(|o| o == s) {
+                out.push(s.to_string());
+            }
+            if out.len() >= 2000 {
+                break;
+            }
+        }
+        out
+    };
+    let mut out: Vec<ChatFolder> = Vec::new();
+    for f in arr {
+        let name: String = f
+            .get("name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(30)
+            .collect();
+        if name.is_empty() || out.iter().any(|o| o.name.to_lowercase() == name.to_lowercase()) {
+            continue;
+        }
+        let keywords = f
+            .get("keywords")
+            .and_then(|k| clean_phrase_list(k, 20))
+            .unwrap_or_default();
+        out.push(ChatFolder {
+            name,
+            keywords,
+            tids: ids(f.get("tids")),
+            excluded: ids(f.get("excluded")),
+        });
+        if out.len() >= 12 {
+            break;
+        }
+    }
+    Some(out)
 }
 
 pub fn default_urgent_keywords() -> Vec<String> {
@@ -266,6 +341,7 @@ impl Default for ShellSettings {
             chat_templates: default_chat_templates(),
             mention_priority: true,
             mention_bypass_mute: true,
+            chat_folders: default_chat_folders(),
         }
     }
 }
@@ -395,6 +471,11 @@ impl ShellSettings {
                 "urgent_excludes" => {
                     if let Some(list) = clean_phrase_list(v, 30) {
                         out.urgent_excludes = list;
+                    }
+                }
+                "chat_folders" => {
+                    if let Some(list) = clean_chat_folders(v) {
+                        out.chat_folders = list;
                     }
                 }
                 "chat_templates" => {
@@ -948,6 +1029,25 @@ mod tests {
 
     // --- Yêu cầu slice settings: test serialize đúng hình dạng file JSON ---
     #[test]
+    fn chat_folders_patch_cleans_names_and_ids() {
+        let base = ShellSettings::default();
+        assert_eq!(base.chat_folders.len(), 4);
+        let next = base.merged_with_patch(&serde_json::json!({
+            "chat_folders": [
+                { "name": "  BV Bình Dương ", "keywords": ["BVĐK", "", "bvđk"], "tids": ["g1", "g1", " "] },
+                { "name": "bv bình dương", "keywords": [] },
+                { "name": "", "keywords": ["x"] },
+                { "name": "Nội bộ", "excluded": ["g9"] }
+            ]
+        }));
+        assert_eq!(next.chat_folders.len(), 2);
+        assert_eq!(next.chat_folders[0].name, "BV Bình Dương");
+        assert_eq!(next.chat_folders[0].keywords, vec!["BVĐK".to_string()]);
+        assert_eq!(next.chat_folders[0].tids, vec!["g1".to_string()]);
+        assert_eq!(next.chat_folders[1].excluded, vec!["g9".to_string()]);
+    }
+
+    #[test]
     fn work_settings_patch_cleans_lists_and_clamps_minutes() {
         let base = ShellSettings::default();
         let next = base.merged_with_patch(&serde_json::json!({
@@ -1004,11 +1104,12 @@ mod tests {
             chat_templates: default_chat_templates(),
             mention_priority: true,
             mention_bypass_mute: true,
+            chat_folders: default_chat_folders(),
         };
         let json = serde_json::to_string(&s).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let obj = v.as_object().unwrap();
-        assert_eq!(obj.len(), 35);
+        assert_eq!(obj.len(), 36);
         assert_eq!(v["followup_minutes"], 15);
         assert_eq!(v["urgent_keywords"][0], "lỗi");
         assert_eq!(v["allow_unencrypted_storage"], false);

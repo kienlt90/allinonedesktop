@@ -1101,10 +1101,12 @@ pub fn render_thread_context_menu(
 
     let mw = 248.0;
     let can_rename = !thread.oa && !thread.cloud;
-    let est_h = if labels.is_empty() { 340.0 } else { 408.0 } + if can_rename { 36.0 } else { 0.0 };
+    let est_h = if labels.is_empty() { 340.0 } else { 408.0 }
+        + if can_rename { 36.0 } else { 0.0 }
+        + 72.0;
     let (mx, my) = clamp_popover_pos(raw_x + 2.0, raw_y + 2.0, mw, est_h, vp);
 
-    let mute_row_idx = if labels.is_empty() { 3 } else { 5 } + usize::from(can_rename);
+    let mute_row_idx = if labels.is_empty() { 3 } else { 5 } + usize::from(can_rename) + 2;
     let mute_sub_w = 224.0;
     let mute_sub_h = menu_h(4, 0);
     let (sub_x, sub_y, _) = clamp_submenu_pos(
@@ -1183,6 +1185,46 @@ pub fn render_thread_context_menu(
                     s.info_rename_request = true;
                     cx.notify();
                 });
+            },
+        ));
+    }
+
+    // AllinOne · Thư mục chat + mở ở khung bên phải (chia đôi).
+    {
+        let st = store.clone();
+        let tid_f = tid.clone();
+        let name_f = thread.name.clone();
+        panel = panel.child(ctx_row(
+            "tctx-folder",
+            IconKind::Folder,
+            t(lang, "Thêm vào thư mục…", "Add to folder…"),
+            false,
+            false,
+            false,
+            pal,
+            Some(make_close_mute(store.clone())),
+            move |_, cx| {
+                close_thread_menu(&st, cx);
+                st.update(cx, |s, cx| {
+                    s.folder_modal = Some(Some((tid_f.clone(), name_f.clone())));
+                    cx.notify();
+                });
+            },
+        ));
+        let st = store.clone();
+        let tid_s = tid.clone();
+        panel = panel.child(ctx_row(
+            "tctx-split",
+            IconKind::Monitor,
+            t(lang, "Mở ở khung bên phải", "Open in split view"),
+            false,
+            false,
+            false,
+            pal,
+            Some(make_close_mute(store.clone())),
+            move |_, cx| {
+                close_thread_menu(&st, cx);
+                chat_actions::open_split(st.clone(), tid_s.clone(), cx);
             },
         ));
     }

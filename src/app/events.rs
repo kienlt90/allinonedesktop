@@ -1450,6 +1450,20 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
 
             update_thread_from_message(store, &tid, &m, active, cx);
 
+            // AllinOne · Hội thoại đang mở ở khung chia đôi: thêm tin + coi như đã xem.
+            let in_split = store.read(cx).split.as_ref().is_some_and(|p| p.tid == tid);
+            if in_split {
+                store.update(cx, |s, cx| {
+                    if let Some(p) = s.split.as_mut() {
+                        crate::app::split_push_message(p, &m);
+                    }
+                    cx.notify();
+                });
+                if !m.mine {
+                    crate::app::chat_actions::split_mark_read(store.clone(), &tid, cx);
+                }
+            }
+
             // AllinOne · Cảnh báo chờ trả lời: ghi nhận mọi tin (kể cả của mình để xoá trạng thái chờ).
             {
                 let found = store
@@ -1482,6 +1496,7 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                         (s.my_uid.clone(), s.active.as_deref() == Some(tid.as_str()))
                     };
                     if !is_active
+                        && !in_split
                         && system::worktools::mentions_me(m.mentions.iter().map(|x| x.uid.as_str()), &my_uid)
                     {
                         system::worktools::mention_on(&tid, m.ts);

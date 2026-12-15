@@ -261,6 +261,97 @@ pub fn lift_mentioned<T>(items: Vec<T>, id_of: impl Fn(&T) -> Option<&str>, ment
     hit
 }
 
+// ---------------------------------------------------------------------------
+// 6. Thư mục chat + Ctrl+K chuyển nhanh
+// ---------------------------------------------------------------------------
+
+/// Chuẩn hoá để so khớp không dấu: NFC, chữ thường, bỏ dấu tiếng Việt, gộp khoảng trắng.
+pub fn fold_vi(s: &str) -> String {
+    let folded: String = norm(s)
+        .chars()
+        .map(|c| match c {
+            'à' | 'á' | 'ạ' | 'ả' | 'ã' | 'â' | 'ầ' | 'ấ' | 'ậ' | 'ẩ' | 'ẫ' | 'ă' | 'ằ' | 'ắ'
+            | 'ặ' | 'ẳ' | 'ẵ' => 'a',
+            'è' | 'é' | 'ẹ' | 'ẻ' | 'ẽ' | 'ê' | 'ề' | 'ế' | 'ệ' | 'ể' | 'ễ' => 'e',
+            'ì' | 'í' | 'ị' | 'ỉ' | 'ĩ' => 'i',
+            'ò' | 'ó' | 'ọ' | 'ỏ' | 'õ' | 'ô' | 'ồ' | 'ố' | 'ộ' | 'ổ' | 'ỗ' | 'ơ' | 'ờ' | 'ớ'
+            | 'ợ' | 'ở' | 'ỡ' => 'o',
+            'ù' | 'ú' | 'ụ' | 'ủ' | 'ũ' | 'ư' | 'ừ' | 'ứ' | 'ự' | 'ử' | 'ữ' => 'u',
+            'ỳ' | 'ý' | 'ỵ' | 'ỷ' | 'ỹ' => 'y',
+            'đ' => 'd',
+            other => other,
+        })
+        .collect();
+    folded
+}
+
+/// Hội thoại `tid` (tên `name`) có thuộc thư mục không: thêm tay, hoặc tên khớp cụm và không bị loại.
+pub fn folder_contains(f: &window_state::ChatFolder, tid: &str, name: &str) -> bool {
+    if f.excluded.iter().any(|x| x == tid) {
+        return false;
+    }
+    if f.tids.iter().any(|x| x == tid) {
+        return true;
+    }
+    let n = fold_vi(name);
+    !n.is_empty()
+        && f.keywords.iter().any(|k| {
+            let k = fold_vi(k);
+            !k.is_empty() && n.contains(&k)
+        })
+}
+
+/// Bật/tắt hội thoại trong thư mục (giữ quy tắc theo tên: bỏ ra = thêm vào danh sách loại trừ).
+pub fn folder_toggle(f: &mut window_state::ChatFolder, tid: &str, name: &str) {
+    if folder_contains(f, tid, name) {
+        f.tids.retain(|x| x != tid);
+        if folder_contains(f, tid, name) && !f.excluded.iter().any(|x| x == tid) {
+            f.excluded.push(tid.to_string());
+        }
+    } else {
+        f.excluded.retain(|x| x != tid);
+        if !folder_contains(f, tid, name) {
+            f.tids.push(tid.to_string());
+        }
+    }
+}
+
+/// Điểm khớp cho Ctrl+K (cao hơn = tốt hơn, `None` = không khớp). Ưu tiên khớp đầu tên,
+/// đầu một từ, chữ cái đầu các từ ("bmp" → "BV Mỹ Phước"), rồi các ký tự theo thứ tự.
+pub fn quick_match_score(query: &str, name: &str) -> Option<u32> {
+    let q = fold_vi(query);
+    if q.is_empty() {
+        return Some(1);
+    }
+    let n = fold_vi(name);
+    if n.is_empty() {
+        return None;
+    }
+    if n == q {
+        return Some(1000);
+    }
+    if n.starts_with(&q) {
+        return Some(800);
+    }
+    if n.split(' ').any(|w| w.starts_with(&q)) {
+        return Some(600);
+    }
+    if n.contains(&q) {
+        return Some(400);
+    }
+    let q_compact: String = q.chars().filter(|c| !c.is_whitespace()).collect();
+    let initials: String = n.split(' ').filter_map(|w| w.chars().next()).collect();
+    if q_compact.chars().count() >= 2 && initials.contains(&q_compact) {
+        return Some(300);
+    }
+    // Các ký tự xuất hiện theo đúng thứ tự (vd "bvmp" → "BV Mỹ Phước").
+    let mut it = n.chars();
+    if q_compact.chars().all(|qc| it.any(|nc| nc == qc)) && q_compact.chars().count() >= 3 {
+        return Some(100);
+    }
+    None
+}
+
 /// AllinOne · Cho danh sách hội thoại: nhóm nào đang chờ mình trả lời, đã quá hạn chưa.
 /// Hiển thị không phụ thuộc giờ hành chính (giờ hành chính chỉ áp cho thông báo).
 pub fn pending_snapshot() -> HashMap<String, (i64, bool)> {
@@ -706,6 +797,40 @@ mod tests {
         assert_eq!(expand_template(&tpls[0], &v), "Dạ em đã nhận yêu cầu của BV Mỹ Phước");
         assert_eq!(expand_template(&tpls[1], &v), "Xong lúc 09:05 ngày 14/12/2026");
         assert_eq!(expand_template("Chào {tên}, {lạ} {", &v), "Chào Lan, {lạ} {");
+    }
+
+    #[test]
+    fn folders_match_by_keyword_manual_and_exclusion() {
+        let mut f = window_state::ChatFolder {
+            name: "BV".into(),
+            keywords: vec!["Bệnh viện".into(), "BV".into()],
+            ..Default::default()
+        };
+        assert!(folder_contains(&f, "g1", "Hỗ trợ HIS - Benh vien My Phuoc"));
+        assert!(folder_contains(&f, "g2", "bv sài gòn bình dương"));
+        assert!(!folder_contains(&f, "g3", "TTYT Thuận An"));
+        folder_toggle(&mut f, "g3", "TTYT Thuận An");
+        assert!(folder_contains(&f, "g3", "TTYT Thuận An"));
+        folder_toggle(&mut f, "g2", "bv sài gòn bình dương");
+        assert!(!folder_contains(&f, "g2", "bv sài gòn bình dương"));
+        assert_eq!(f.excluded, vec!["g2".to_string()]);
+        folder_toggle(&mut f, "g2", "bv sài gòn bình dương");
+        assert!(folder_contains(&f, "g2", "bv sài gòn bình dương"));
+        assert!(f.excluded.is_empty() && !f.tids.contains(&"g2".to_string()));
+    }
+
+    #[test]
+    fn quick_match_prefers_prefix_word_initials() {
+        let s = |q: &str, n: &str| quick_match_score(q, n);
+        assert_eq!(s("bv", "BV Mỹ Phước"), Some(800));
+        assert_eq!(s("my phuoc", "BV Mỹ Phước"), Some(600));
+        assert_eq!(s("phuoc", "BVĐK Mỹ Phước"), Some(600));
+        assert_eq!(s("ỹ ph", "BV Mỹ Phước"), Some(400));
+        assert_eq!(s("bmp", "BV Mỹ Phước"), Some(300));
+        assert_eq!(s("bvmp", "BV Mỹ Phước"), Some(100));
+        assert_eq!(s("ttyta", "TTYT Thuận An"), Some(100));
+        assert_eq!(s("xyz", "BV Mỹ Phước"), None);
+        assert_eq!(s("", "Bất kỳ"), Some(1));
     }
 
     #[test]

@@ -77,7 +77,7 @@ impl SettingsTab {
     }
 }
 
-fn apply_shell_patch(
+pub(crate) fn apply_shell_patch(
     store: &Entity<AppStore>,
     patch: serde_json::Value,
     window: Option<&mut Window>,
@@ -2596,6 +2596,61 @@ impl SettingsModalView {
                 pal,
                 cx,
             ))
+            .child(div().h(px(4.0)))
+            .child(section_title(t(lang, "Thư mục chat · Ctrl+K · Chia đôi màn hình", "Folders · Ctrl+K · Split view"), pal))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .p(px(10.0))
+                    .rounded(px(12.0))
+                    .bg(pal.surface)
+                    .border_1()
+                    .border_color(pal.border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.5))
+                            .text_color(pal.text2)
+                            .child(format!(
+                                "{} {} {}",
+                                cfg.chat_folders.len(),
+                                t(lang, "thư mục.", "folders."),
+                                t(
+                                    lang,
+                                    "Ctrl+K: tìm & mở nhanh hội thoại (Ctrl+Enter mở bên phải). Chuột phải hội thoại → \"Mở ở khung bên phải\" để chia đôi.",
+                                    "Ctrl+K: quick switcher (Ctrl+Enter opens on the right). Right-click a chat → \"Open in split view\".",
+                                )
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("set-open-folders")
+                            .flex_shrink_0()
+                            .px(px(13.0))
+                            .py(px(6.0))
+                            .rounded(px(8.0))
+                            .bg(pal.accent)
+                            .text_color(pal.accent_ink)
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(pal.accent2))
+                            .on_click({
+                                let st = self.store.clone();
+                                move |_, _, cx| {
+                                    st.update(cx, |s, cx| {
+                                        s.settings_open = false;
+                                        s.folder_modal = Some(None);
+                                        cx.notify();
+                                    });
+                                }
+                            })
+                            .child(t(lang, "Quản lý thư mục", "Manage folders")),
+                    ),
+            )
             .child(div().h(px(4.0)))
             .child(section_title(t(lang, "Tin @nhắc tôi trong nhóm", "Group @mentions"), pal))
             .child(toggle_row(

@@ -889,6 +889,10 @@ fn select_thread_inner(store: Entity<AppStore>, tid: String, scroll_bottom: bool
     }
     // AllinOne · Mở hội thoại = đã xem tin @nhắc.
     crate::system::worktools::mention_clear(&tid);
+    // Mở ở khung chính hội thoại đang ở khung chia đôi → đóng khung phụ.
+    if store.read(cx).split.as_ref().is_some_and(|p| p.tid == tid) {
+        store.update(cx, |s, _| s.split = None);
+    }
     let pin_locked = {
         let s = store.read(cx);
         s.threads
@@ -6202,4 +6206,139 @@ mod mention_tests {
         assert_eq!(arr[1]["type"], 0);
         assert_eq!(arr[1]["len"], "@Nguyễn Toàn".encode_utf16().count());
     }
+}
+
+// ---------------------------------------------------------------------------
+// AllinOne · Khung chia đôi: mở hội thoại thứ 2 bên phải để đọc + trả lời nhanh
+// ---------------------------------------------------------------------------
+
+/// Đánh dấu đã xem hội thoại ở khung phụ (cục bộ + báo server ở nền).
+pub fn split_mark_read(store: Entity<AppStore>, tid: &str, cx: &mut App) {
+    crate::system::worktools::mention_clear(tid);
+    clear_unread(store, tid, cx);
+    let t = tid.to_string();
+    spawn_bg(async move {
+        let _ = api::mark_seen(&t).await;
+    });
+}
+
+/// Mở `tid` ở khung bên phải. Mở đúng hội thoại đang ở khung chính thì bỏ qua.
+pub fn open_split(store: Entity<AppStore>, tid: String, cx: &mut App) {
+    if tid.is_empty() {
+        return;
+    }
+    let lang = store.read(cx).lang();
+    if store.read(cx).active.as_deref() == Some(tid.as_str()) {
+        store.update(cx, |s, cx| {
+            s.show_toast(
+                i18n::t(lang, "Hội thoại này đang mở ở khung chính", "This chat is already open"),
+                false,
+                cx,
+            );
+        });
+        return;
+    }
+    store.update(cx, |s, cx| {
+        s.split = Some(crate::app::SplitPane {
+            tid: tid.clone(),
+            loading: true,
+            ..Default::default()
+        });
+        s.rail_tab = 0;
+        cx.notify();
+    });
+    split_mark_read(store.clone(), &tid, cx);
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let tid_bg = tid.clone();
+        let res = spawn_bg(async move { api::history_local_fresh_async(&tid_bg).await })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                let Some(p) = s.split.as_mut().filter(|p| p.tid == tid) else {
+                    return;
+                };
+                p.loading = false;
+                match res {
+                    Ok(list) => {
+                        for m in &list {
+                            crate::app::split_push_message(p, m);
+                        }
+                    }
+                    Err(e) => p.error = e,
+                }
+                cx.notify();
+            });
+        });
+    })
+    .detach();
+}
+
+pub fn close_split(store: Entity<AppStore>, cx: &mut App) {
+    store.update(cx, |s, cx| {
+        s.split = None;
+        cx.notify();
+    });
+}
+
+/// Đổi chỗ: hội thoại ở khung phụ lên khung chính, hội thoại chính sang khung phụ.
+pub fn swap_split(store: Entity<AppStore>, cx: &mut App) {
+    let (side, main) = {
+        let s = store.read(cx);
+        (s.split.as_ref().map(|p| p.tid.clone()), s.active.clone())
+    };
+    let Some(side) = side else {
+        return;
+    };
+    close_split(store.clone(), cx);
+    select_thread(store.clone(), side, cx);
+    if let Some(main) = main {
+        open_split(store, main, cx);
+    }
+}
+
+/// Gửi tin văn bản vào hội thoại ở khung phụ.
+pub fn split_send_text(store: Entity<AppStore>, text: String, cx: &mut App) {
+    let text = text.trim().to_string();
+    let Some(tid) = store.read(cx).split.as_ref().map(|p| p.tid.clone()) else {
+        return;
+    };
+    if text.is_empty() {
+        return;
+    }
+    store.update(cx, |s, cx| {
+        if let Some(p) = s.split.as_mut() {
+            p.sending = true;
+        }
+        cx.notify();
+    });
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let tid_bg = tid.clone();
+        let res = spawn_bg(async move { api::send_text(&tid_bg, &text).await })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+        // Tin vừa gửi về qua sự kiện "message"; nạp lại từ máy phòng khi sự kiện đến chậm.
+        let tid_bg = tid.clone();
+        let fresh = spawn_bg(async move { api::history_local_fresh_async(&tid_bg).await })
+            .await
+            .ok()
+            .and_then(|r| r.ok());
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                if let Err(e) = &res {
+                    s.show_toast(e.clone(), true, cx);
+                }
+                if let Some(p) = s.split.as_mut().filter(|p| p.tid == tid) {
+                    p.sending = false;
+                    for m in fresh.iter().flatten().rev().take(20).collect::<Vec<_>>().into_iter().rev() {
+                        crate::app::split_push_message(p, m);
+                    }
+                }
+                cx.notify();
+            });
+        });
+    })
+    .detach();
 }

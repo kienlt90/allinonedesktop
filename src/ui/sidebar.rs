@@ -187,6 +187,41 @@ pub enum SidebarEntry {
     },
 }
 
+/// AllinOne · Danh sách khi đang lọc theo thư mục chat: gồm cả Ưu tiên lẫn Khác,
+/// ghim trước rồi mới nhất; vẫn áp các bộ lọc Chưa đọc / Nhóm / Thẻ và ưu tiên @nhắc.
+pub fn folder_entries(
+    visible_pool: &[api::Thread],
+    folder: &crate::system::window_state::ChatFolder,
+    only_unread: bool,
+    only_groups: bool,
+    active_label: Option<i64>,
+) -> Vec<SidebarEntry> {
+    let mut rows: Vec<api::Thread> = visible_pool
+        .iter()
+        .filter(|t| crate::system::worktools::folder_contains(folder, &t.id, &t.name))
+        .filter(|t| {
+            (!only_unread || t.unread > 0)
+                && (!only_groups || t.group)
+                && active_label.map(|lid| t.label_ids.contains(&lid)).unwrap_or(true)
+        })
+        .cloned()
+        .collect();
+    rows.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.last_ts.cmp(&a.last_ts)));
+    let entries: Vec<SidebarEntry> = rows.into_iter().map(SidebarEntry::Thread).collect();
+    if !crate::system::window_state::settings().mention_priority {
+        return entries;
+    }
+    let ment = crate::system::worktools::mention_snapshot();
+    crate::system::worktools::lift_mentioned(
+        entries,
+        |e| match e {
+            SidebarEntry::Thread(t) => Some(t.id.as_str()),
+            SidebarEntry::StrangersGroup { .. } => None,
+        },
+        &ment,
+    )
+}
+
 /// Dựng danh sách mục hiển thị; AllinOne: nhóm có tin @nhắc tôi được đưa lên đầu (nếu bật).
 pub fn build_sidebar_entries(
     visible_pool: &[api::Thread],
@@ -813,6 +848,8 @@ impl SidebarView {
             active_id,
             labels,
             all_threads,
+            folders,
+            active_folder,
         ) = {
             let s = self.store.read(cx);
             (
@@ -830,14 +867,27 @@ impl SidebarView {
                 s.active.clone(),
                 s.conv_labels.clone(),
                 s.threads.clone(),
+                s.shell_settings.chat_folders.clone(),
+                s.chat_folder,
             )
         };
+        let active_folder = active_folder.filter(|i| *i < folders.len());
 
         let q = q_raw.trim().to_lowercase();
         let in_search_mode = search_open || !q.is_empty();
 
         // Đặt lại cuộn lên đỉnh khi đổi tab / bộ lọc.
-        let cur_filter_key = (tab_other, stranger_mode, only_unread, only_groups, active_label);
+        let cur_filter_key = (
+            tab_other,
+            stranger_mode,
+            only_unread,
+            only_groups,
+            // Thẻ + thư mục gộp một khoá để đổi bất kỳ cái nào cũng cuộn lại đầu danh sách.
+            Some(
+                active_label.unwrap_or(-7).wrapping_mul(31)
+                    + active_folder.map(|i| i as i64 + 1).unwrap_or(0),
+            ),
+        );
         if self.last_filter_key != cur_filter_key {
             self.last_filter_key = cur_filter_key;
             self.thread_scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -1327,6 +1377,88 @@ impl SidebarView {
             tabs_row = tabs_row.child(div().flex_1()).child(filter_btn);
             head = head.child(tabs_row);
 
+            // AllinOne · Thư mục chat: chip lọc theo đơn vị (Bệnh viện, TTYT…).
+            if !stranger_mode && !folders.is_empty() {
+                let mut row = div()
+                    .id("folder-chip-row")
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .pt(px(2.0))
+                    .overflow_x_scroll();
+                for (i, f) in folders.iter().enumerate() {
+                    let on = active_folder == Some(i);
+                    let unread: i64 = visible_pool
+                        .iter()
+                        .filter(|th| !th.muted && th.unread > 0)
+                        .filter(|th| crate::system::worktools::folder_contains(f, &th.id, &th.name))
+                        .map(|th| th.unread)
+                        .sum();
+                    let st_f = self.store.clone();
+                    let mut chip = div()
+                        .id(ElementId::Name(SharedString::from(format!("folder-chip-{i}"))))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .px(px(8.0))
+                        .py(px(3.5))
+                        .rounded_full()
+                        .bg(if on { pal.accent_soft } else { pal.surface2 })
+                        .border_1()
+                        .border_color(if on { pal.accent } else { pal.border })
+                        .text_size(px(11.5))
+                        .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                        .text_color(if on { pal.accent_fg } else { pal.text2 })
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(pal.surface3))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            st_f.update(cx, |s, cx| {
+                                s.chat_folder = if s.chat_folder == Some(i) { None } else { Some(i) };
+                                cx.notify();
+                            });
+                        })
+                        .child(icon(IconKind::Folder, 11.0, if on { pal.accent_fg } else { pal.muted }))
+                        .child(f.name.clone());
+                    if unread > 0 {
+                        chip = chip.child(count_badge(
+                            format_tab_unread(unread),
+                            pal.badge,
+                            hex(0xffffff),
+                            true,
+                        ));
+                    }
+                    row = row.child(chip);
+                }
+                let st_mg = self.store.clone();
+                row = row.child(
+                    div()
+                        .id("folder-chip-manage")
+                        .flex_shrink_0()
+                        .size(px(24.0))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(pal.surface2))
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(t(lang, "Quản lý thư mục chat", "Manage chat folders")).build(window, cx)
+                        })
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            st_mg.update(cx, |s, cx| {
+                                s.folder_modal = Some(None);
+                                cx.notify();
+                            });
+                        })
+                        .child(icon(IconKind::Edit, 11.0, pal.muted)),
+                );
+                head = head.child(row);
+            }
+
             // Thanh chip lọc (Tất cả + Chưa đọc + Nhóm + Thẻ phân loại + Quản lý thẻ)
             if filter_open || only_unread || only_groups || active_label.is_some() {
                 let st_all = self.store.clone();
@@ -1453,14 +1585,18 @@ impl SidebarView {
         let body: AnyElement = if in_search_mode {
             self.render_search_results(q, search_scope, &all_threads, &label_color_map, pal, lang, cx)
         } else {
-            let entries = build_sidebar_entries(
-                &visible_pool,
-                tab_other,
-                stranger_mode,
-                only_unread,
-                only_groups,
-                active_label,
-            );
+            let entries = if let Some(f) = active_folder.and_then(|i| folders.get(i)).filter(|_| !stranger_mode) {
+                folder_entries(&visible_pool, f, only_unread, only_groups, active_label)
+            } else {
+                build_sidebar_entries(
+                    &visible_pool,
+                    tab_other,
+                    stranger_mode,
+                    only_unread,
+                    only_groups,
+                    active_label,
+                )
+            };
 
             let mut list_col = div().flex_1().min_h_0().w_full().flex().flex_col();
 

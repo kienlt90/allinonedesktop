@@ -163,6 +163,14 @@ pub struct AppStore {
     pub work_hub_tab: Option<u8>,
     /// AllinOne · Yêu cầu mở ô đổi tên (nhóm) / tên gợi nhớ (người dùng) trong khung Thông tin.
     pub info_rename_request: bool,
+    /// AllinOne · Thư mục chat đang lọc trên danh sách (chỉ số trong `chat_folders`).
+    pub chat_folder: Option<usize>,
+    /// AllinOne · Modal thư mục: `Some(Some((tid, tên)))` = chọn thư mục cho hội thoại, `Some(None)` = quản lý.
+    pub folder_modal: Option<Option<(String, String)>>,
+    /// AllinOne · Bảng Ctrl+K chuyển nhanh hội thoại.
+    pub quick_switch_open: bool,
+    /// AllinOne · Khung chia đôi bên phải (hội thoại thứ 2).
+    pub split: Option<SplitPane>,
     /// Mở modal Quản lý tương tác (`Some(0)` = Bạn bè, `Some(1)` = Nhóm).
     pub contact_manager_open: Option<usize>,
     pub sync_msg: String,
@@ -398,6 +406,10 @@ impl AppStore {
             redact_target: None,
             work_hub_tab: None,
             info_rename_request: false,
+            chat_folder: None,
+            folder_modal: None,
+            quick_switch_open: false,
+            split: None,
             contact_manager_open: None,
             sync_msg: String::new(),
             sync_progress: SyncProgress::default(),
@@ -688,6 +700,8 @@ impl AppStore {
         self.storage_modal_open = false;
         self.redact_target = None;
         self.work_hub_tab = None;
+        self.folder_modal = None;
+        self.quick_switch_open = false;
         self.select_mode = false;
         self.selected_msgs.clear();
         self.forward_for = None;
@@ -1085,4 +1099,31 @@ pub fn build_lightbox_gallery(
         items.len().saturating_sub(1)
     };
     (items, index)
+}
+
+
+/// AllinOne · Hội thoại thứ hai mở ở khung bên phải (đọc + trả lời nhanh).
+#[derive(Clone, Debug, Default)]
+pub struct SplitPane {
+    pub tid: String,
+    pub msgs: Vec<crate::api::Message>,
+    pub loading: bool,
+    pub error: String,
+    pub sending: bool,
+}
+
+/// AllinOne · Thêm tin mới vào khung chia đôi (bỏ trùng theo id / cli_id, giữ tối đa 300 tin).
+pub fn split_push_message(p: &mut SplitPane, m: &crate::api::Message) {
+    if let Some(ex) = p.msgs.iter_mut().find(|x| {
+        (!m.id.is_empty() && x.id == m.id) || (!m.cli_id.is_empty() && x.cli_id == m.cli_id)
+    }) {
+        *ex = m.clone();
+        return;
+    }
+    let pos = p.msgs.iter().rposition(|x| x.ts <= m.ts).map(|i| i + 1).unwrap_or(0);
+    p.msgs.insert(pos, m.clone());
+    if p.msgs.len() > 300 {
+        let drop = p.msgs.len() - 300;
+        p.msgs.drain(0..drop);
+    }
 }

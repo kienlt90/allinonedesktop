@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-pub use store::AppStore;
+pub use store::{split_push_message, AppStore, SplitPane};
 pub use types::*;
 
 static TOKIO_RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
