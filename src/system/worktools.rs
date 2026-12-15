@@ -631,7 +631,8 @@ mod tests {
     #[test]
     fn template_trigger_detects_slash_but_not_urls_or_emoticons() {
         assert_eq!(trailing_template_query("/"), Some((0, "")));
-        assert_eq!(trailing_template_query("Dạ /xử lý"), Some((3, "xử lý")));
+        // Vị trí tính theo byte UTF-8 ("ạ" = 3 byte) để cắt chuỗi `draft[..slash]` an toàn.
+        assert_eq!(trailing_template_query("Dạ /xử lý"), Some((5, "xử lý")));
         assert_eq!(trailing_template_query("https://a.vn/b"), None);
         assert_eq!(trailing_template_query("/-heart"), None);
         assert_eq!(trailing_template_query("1/2"), None);

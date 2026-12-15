@@ -1110,8 +1110,9 @@ mod tests {
         draw_arrow(&mut img, 5.0, 20.0, 95.0, 20.0, 4.0, red);
         assert_eq!(img.get_pixel(30, 20).0, [229, 56, 59, 255], "thân");
         assert_eq!(img.get_pixel(90, 20).0, [229, 56, 59, 255], "gần mũi");
-        // Đầu mũi tên rộng hơn thân: điểm lệch 6 px ở gần đầu vẫn được tô.
-        assert_eq!(img.get_pixel(85, 26).0, [229, 56, 59, 255], "cánh mũi tên");
+        // Đầu mũi tên (dài 16 px, đáy rộng ±9,6 px tại x=79) rộng hơn thân (±2 px):
+        // điểm lệch 5 px ở x=82 nằm trong cánh mũi tên.
+        assert_eq!(img.get_pixel(82, 25).0, [229, 56, 59, 255], "cánh mũi tên");
         assert_eq!(img.get_pixel(30, 30).0, [255, 255, 255, 255], "ngoài thân");
     }
 
