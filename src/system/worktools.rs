@@ -208,6 +208,59 @@ fn tracker() -> &'static Mutex<FollowupTracker> {
     TRACKER.get_or_init(|| Mutex::new(FollowupTracker::default()))
 }
 
+// ---------------------------------------------------------------------------
+// 5. Tin @nhắc tôi trong nhóm
+// ---------------------------------------------------------------------------
+
+/// Tin có nhắc tới mình: đúng uid của mình hoặc `@All` (uid "-1").
+pub fn mentions_me<'a>(uids: impl IntoIterator<Item = &'a str>, my_uid: &str) -> bool {
+    let me = my_uid.trim();
+    uids.into_iter().any(|u| {
+        let u = u.trim();
+        u == "-1" || (!me.is_empty() && u == me)
+    })
+}
+
+static MENTIONS: OnceLock<Mutex<HashMap<String, (u32, i64)>>> = OnceLock::new();
+
+fn mentions() -> &'static Mutex<HashMap<String, (u32, i64)>> {
+    MENTIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Ghi nhận 1 tin @nhắc mình trong hội thoại (đếm số lần + thời điểm mới nhất).
+pub fn mention_on(thread_id: &str, ts_ms: i64) {
+    if let Ok(mut m) = mentions().lock() {
+        let e = m.entry(thread_id.to_string()).or_insert((0, 0));
+        e.0 = e.0.saturating_add(1);
+        e.1 = e.1.max(ts_ms);
+    }
+}
+
+/// Xoá trạng thái @nhắc khi mở hội thoại hoặc mình đã nhắn vào đó.
+pub fn mention_clear(thread_id: &str) {
+    if let Ok(mut m) = mentions().lock() {
+        m.remove(thread_id);
+    }
+}
+
+/// thread_id → (số lần được @nhắc chưa xem, ts mới nhất).
+pub fn mention_snapshot() -> HashMap<String, (u32, i64)> {
+    mentions().lock().map(|m| m.clone()).unwrap_or_default()
+}
+
+/// Đưa các mục có @nhắc lên đầu (mới nhất trước), giữ nguyên thứ tự các mục còn lại.
+pub fn lift_mentioned<T>(items: Vec<T>, id_of: impl Fn(&T) -> Option<&str>, ment: &HashMap<String, (u32, i64)>) -> Vec<T> {
+    if ment.is_empty() {
+        return items;
+    }
+    let (mut hit, rest): (Vec<T>, Vec<T>) = items
+        .into_iter()
+        .partition(|it| id_of(it).is_some_and(|id| ment.contains_key(id)));
+    hit.sort_by_key(|it| std::cmp::Reverse(id_of(it).and_then(|id| ment.get(id)).map(|m| m.1).unwrap_or(0)));
+    hit.extend(rest);
+    hit
+}
+
 /// AllinOne · Cho danh sách hội thoại: nhóm nào đang chờ mình trả lời, đã quá hạn chưa.
 /// Hiển thị không phụ thuộc giờ hành chính (giờ hành chính chỉ áp cho thông báo).
 pub fn pending_snapshot() -> HashMap<String, (i64, bool)> {
@@ -653,6 +706,20 @@ mod tests {
         assert_eq!(expand_template(&tpls[0], &v), "Dạ em đã nhận yêu cầu của BV Mỹ Phước");
         assert_eq!(expand_template(&tpls[1], &v), "Xong lúc 09:05 ngày 14/12/2026");
         assert_eq!(expand_template("Chào {tên}, {lạ} {", &v), "Chào Lan, {lạ} {");
+    }
+
+    #[test]
+    fn mentions_detect_me_or_all_and_lift_to_top() {
+        assert!(mentions_me(["123", "456"], "456"));
+        assert!(mentions_me(["-1"], "456"));
+        assert!(!mentions_me(["123"], "456"));
+        assert!(!mentions_me(["123"], ""));
+        let mut ment = HashMap::new();
+        ment.insert("g3".to_string(), (1u32, 50i64));
+        ment.insert("g5".to_string(), (2u32, 90i64));
+        let items = vec!["g1", "g2", "g3", "g4", "g5"];
+        let out = lift_mentioned(items, |s| Some(*s), &ment);
+        assert_eq!(out, vec!["g5", "g3", "g1", "g2", "g4"]);
     }
 
     #[test]

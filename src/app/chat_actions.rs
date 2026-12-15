@@ -887,6 +887,8 @@ fn select_thread_inner(store: Entity<AppStore>, tid: String, scroll_bottom: bool
     if tid.is_empty() {
         return;
     }
+    // AllinOne · Mở hội thoại = đã xem tin @nhắc.
+    crate::system::worktools::mention_clear(&tid);
     let pin_locked = {
         let s = store.read(cx);
         s.threads

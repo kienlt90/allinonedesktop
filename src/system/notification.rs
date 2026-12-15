@@ -464,6 +464,40 @@ pub fn notify_urgent(msg: IncomingMessage, keyword: &str) {
     std::thread::spawn(move || show(&req));
 }
 
+/// AllinOne · Báo **được @nhắc** trong nhóm đang tắt thông báo (nhóm bật thông báo đã có
+/// thông báo thường).
+pub fn notify_mention(msg: IncomingMessage) {
+    let cfg = window_state::settings();
+    if msg.mine || !cfg.notifications || !cfg.mention_bypass_mute {
+        return;
+    }
+    if cfg.sound {
+        LAST_SOUND_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+        super::sound::play_notification_sound();
+    }
+    let lang = crate::i18n::Lang::from_code(&cfg.lang);
+    let base_title = notification_title_for(&msg, lang);
+    let title = if lang.is_en() {
+        format!("@ Mentioned you · {base_title}")
+    } else {
+        format!("@ Nhắc bạn · {base_title}")
+    };
+    let preview = notification_body(&msg);
+    let body = if cfg.notify_hide_preview {
+        crate::i18n::t(lang, "Bạn được nhắc tên trong nhóm", "You were mentioned").to_string()
+    } else {
+        body_or_fallback(&preview, lang)
+    };
+    let req = NotificationRequest {
+        dbus_id: dbus_id(&msg.thread_id, &format!("mention:{preview}")),
+        title: title.chars().take(120).collect(),
+        body,
+        thread_id: msg.thread_id.clone(),
+        is_summary: false,
+    };
+    std::thread::spawn(move || show(&req));
+}
+
 /// Phát một notification hệ thống + nối callback click → `system-event`.
 /// Linux dùng DBus (`zbus` thuần Rust); Windows/macOS dùng API native của `notify-rust`.
 #[cfg(target_os = "linux")]

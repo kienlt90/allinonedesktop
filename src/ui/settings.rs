@@ -2597,6 +2597,46 @@ impl SettingsModalView {
                 cx,
             ))
             .child(div().h(px(4.0)))
+            .child(section_title(t(lang, "Tin @nhắc tôi trong nhóm", "Group @mentions"), pal))
+            .child(toggle_row(
+                "set-mention-priority",
+                IconKind::Users,
+                t(lang, "Đưa nhóm có tin @nhắc tôi lên đầu", "Move groups that @mention me to the top"),
+                t(
+                    lang,
+                    "Gồm cả @All. Nhóm hiện nhãn xanh \"@\" và nằm trên cùng danh sách tới khi bạn mở xem hoặc trả lời",
+                    "Includes @All. The group shows a blue \"@\" tag and stays on top until you open or reply",
+                ),
+                cfg.mention_priority,
+                false,
+                pal,
+                {
+                    let st = self.store.clone();
+                    move |v, window, cx| {
+                        apply_shell_patch(&st, json!({ "mention_priority": v }), Some(window), cx);
+                    }
+                },
+            ))
+            .child(toggle_row(
+                "set-mention-bypass",
+                IconKind::Bell,
+                t(lang, "Vẫn báo khi được @nhắc trong nhóm tắt thông báo", "Notify @mentions even in muted groups"),
+                t(
+                    lang,
+                    "Thông báo \"@ Nhắc bạn · tên nhóm\" kèm âm báo",
+                    "Shows \"@ Mentioned you · group\" with sound",
+                ),
+                cfg.mention_bypass_mute,
+                false,
+                pal,
+                {
+                    let st = self.store.clone();
+                    move |v, window, cx| {
+                        apply_shell_patch(&st, json!({ "mention_bypass_mute": v }), Some(window), cx);
+                    }
+                },
+            ))
+            .child(div().h(px(4.0)))
             .child(section_title(t(lang, "Từ khóa khẩn", "Urgent keywords"), pal))
             .child(toggle_row(
                 "set-urgent-enabled",

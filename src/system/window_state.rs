@@ -159,6 +159,10 @@ pub struct ShellSettings {
     pub followup_office_hours: bool,
     /// AllinOne · Mẫu trả lời nhanh gõ `/` trong ô soạn tin (có biến {đơn vị}, {ngày}, {giờ}…).
     pub chat_templates: Vec<String>,
+    /// AllinOne · Đưa nhóm có tin @nhắc tôi (hoặc @All) lên đầu danh sách tới khi mở xem.
+    pub mention_priority: bool,
+    /// AllinOne · Vẫn báo khi được @nhắc trong nhóm đang tắt thông báo.
+    pub mention_bypass_mute: bool,
 }
 
 pub fn default_urgent_keywords() -> Vec<String> {
@@ -260,6 +264,8 @@ impl Default for ShellSettings {
             followup_name_patterns: default_followup_patterns(),
             followup_office_hours: true,
             chat_templates: default_chat_templates(),
+            mention_priority: true,
+            mention_bypass_mute: true,
         }
     }
 }
@@ -299,7 +305,9 @@ impl ShellSettings {
                 | "account_display_seen"
                 | "urgent_enabled"
                 | "followup_enabled"
-                | "followup_office_hours" => {
+                | "followup_office_hours"
+                | "mention_priority"
+                | "mention_bypass_mute" => {
                     let Some(b) = v.as_bool() else { continue };
                     match k.as_str() {
                         "send_on_enter" => out.send_on_enter = b,
@@ -319,6 +327,8 @@ impl ShellSettings {
                         "urgent_enabled" => out.urgent_enabled = b,
                         "followup_enabled" => out.followup_enabled = b,
                         "followup_office_hours" => out.followup_office_hours = b,
+                        "mention_priority" => out.mention_priority = b,
+                        "mention_bypass_mute" => out.mention_bypass_mute = b,
                         _ => out.quick_reply_enabled = b,
                     }
                 }
@@ -992,11 +1002,13 @@ mod tests {
             followup_name_patterns: default_followup_patterns(),
             followup_office_hours: true,
             chat_templates: default_chat_templates(),
+            mention_priority: true,
+            mention_bypass_mute: true,
         };
         let json = serde_json::to_string(&s).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         let obj = v.as_object().unwrap();
-        assert_eq!(obj.len(), 33);
+        assert_eq!(obj.len(), 35);
         assert_eq!(v["followup_minutes"], 15);
         assert_eq!(v["urgent_keywords"][0], "lỗi");
         assert_eq!(v["allow_unencrypted_storage"], false);

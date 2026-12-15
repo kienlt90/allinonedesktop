@@ -1473,6 +1473,20 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                     &preview,
                     m.ts,
                 );
+                // AllinOne · Tin @nhắc tôi (hoặc @All): ghi nhận để đưa nhóm lên đầu + gắn nhãn "@".
+                if m.mine {
+                    system::worktools::mention_clear(&tid);
+                } else {
+                    let (my_uid, is_active) = {
+                        let s = store.read(cx);
+                        (s.my_uid.clone(), s.active.as_deref() == Some(tid.as_str()))
+                    };
+                    if !is_active
+                        && system::worktools::mentions_me(m.mentions.iter().map(|x| x.uid.as_str()), &my_uid)
+                    {
+                        system::worktools::mention_on(&tid, m.ts);
+                    }
+                }
             }
 
             // Desktop notification + âm báo: bỏ qua tin của chính mình và hội thoại tắt thông báo.
@@ -1526,6 +1540,22 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                             },
                             urgent_kw.as_deref().unwrap_or_default(),
                         );
+                    }
+                    Some((tname, muted, t_group))
+                        if !tname.trim().is_empty()
+                            && muted
+                            && system::worktools::mention_snapshot().contains_key(&tid_noti) =>
+                    {
+                        // Nhóm tắt thông báo nhưng mình được @nhắc → vẫn báo.
+                        system::notification::notify_mention(system::IncomingMessage {
+                            thread_id: tid_noti,
+                            thread_name: tname,
+                            sender,
+                            text: preview,
+                            is_group: t_group || payload_is_group,
+                            mine: false,
+                            muted: false,
+                        });
                     }
                     Some((tname, muted, t_group)) if !tname.trim().is_empty() => {
                         if !muted {

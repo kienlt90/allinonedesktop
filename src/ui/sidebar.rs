@@ -187,8 +187,39 @@ pub enum SidebarEntry {
     },
 }
 
-/// Dựng danh sách mục hiển thị cho tab `Ưu tiên`, `Khác` hoặc bộ lọc `Người lạ`, `Chưa đọc`, `Nhóm`, `Thẻ`.
+/// Dựng danh sách mục hiển thị; AllinOne: nhóm có tin @nhắc tôi được đưa lên đầu (nếu bật).
 pub fn build_sidebar_entries(
+    visible_pool: &[api::Thread],
+    tab_other: bool,
+    stranger_mode: bool,
+    only_unread: bool,
+    only_groups: bool,
+    active_label: Option<i64>,
+) -> Vec<SidebarEntry> {
+    let entries = build_sidebar_entries_raw(
+        visible_pool,
+        tab_other,
+        stranger_mode,
+        only_unread,
+        only_groups,
+        active_label,
+    );
+    if !crate::system::window_state::settings().mention_priority {
+        return entries;
+    }
+    let ment = crate::system::worktools::mention_snapshot();
+    crate::system::worktools::lift_mentioned(
+        entries,
+        |e| match e {
+            SidebarEntry::Thread(t) => Some(t.id.as_str()),
+            SidebarEntry::StrangersGroup { .. } => None,
+        },
+        &ment,
+    )
+}
+
+/// Dựng danh sách mục hiển thị cho tab `Ưu tiên`, `Khác` hoặc bộ lọc `Người lạ`, `Chưa đọc`, `Nhóm`, `Thẻ`.
+fn build_sidebar_entries_raw(
     visible_pool: &[api::Thread],
     tab_other: bool,
     stranger_mode: bool,
@@ -4659,6 +4690,20 @@ fn render_thread_row(
     }
     if thread.hidden {
         sub_row = sub_row.child(icon(IconKind::EyeOff, 12.0, pal.amber));
+    }
+    if let Some((n_ment, _)) = crate::system::worktools::mention_snapshot().get(&tid).copied() {
+        let lbl = if n_ment > 1 { format!("@ {n_ment}") } else { "@".to_string() };
+        sub_row = sub_row.child(
+            div()
+                .flex_shrink_0()
+                .px(px(6.0))
+                .rounded(px(7.0))
+                .text_size(px(10.5))
+                .font_weight(FontWeight::BOLD)
+                .text_color(hex(0xffffff))
+                .bg(hex(0x2f6bff))
+                .child(lbl),
+        );
     }
     if let Some((since, overdue)) = waiting {
         let lbl = format!("⏳ {}", crate::system::worktools::waited_label(since));
