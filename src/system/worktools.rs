@@ -49,11 +49,12 @@ pub fn urgent_match(keywords: &[String], excludes: &[String], text: &str) -> Opt
 
 /// Tiện ích cho call-site: đọc settings hiện tại và so khớp.
 pub fn urgent_keyword_for(text: &str) -> Option<String> {
-    let cfg = window_state::settings();
-    if !cfg.urgent_enabled {
-        return None;
-    }
-    urgent_match(&cfg.urgent_keywords, &cfg.urgent_excludes, text)
+    window_state::with_settings(|cfg| {
+        if !cfg.urgent_enabled {
+            return None;
+        }
+        urgent_match(&cfg.urgent_keywords, &cfg.urgent_excludes, text)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -222,6 +223,12 @@ pub fn mentions_me<'a>(uids: impl IntoIterator<Item = &'a str>, my_uid: &str) ->
 }
 
 static MENTIONS: OnceLock<Mutex<HashMap<String, (u32, i64)>>> = OnceLock::new();
+/// Tăng mỗi khi trạng thái @nhắc đổi — danh sách hội thoại dùng để biết khi nào phải sắp lại.
+static MENTION_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn mention_gen() -> u64 {
+    MENTION_GEN.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 fn mentions() -> &'static Mutex<HashMap<String, (u32, i64)>> {
     MENTIONS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -233,13 +240,16 @@ pub fn mention_on(thread_id: &str, ts_ms: i64) {
         let e = m.entry(thread_id.to_string()).or_insert((0, 0));
         e.0 = e.0.saturating_add(1);
         e.1 = e.1.max(ts_ms);
+        MENTION_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
 /// Xoá trạng thái @nhắc khi mở hội thoại hoặc mình đã nhắn vào đó.
 pub fn mention_clear(thread_id: &str) {
     if let Ok(mut m) = mentions().lock() {
-        m.remove(thread_id);
+        if m.remove(thread_id).is_some() {
+            MENTION_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 }
 
@@ -298,12 +308,30 @@ pub fn folder_contains(f: &window_state::ChatFolder, tid: &str, name: &str) -> b
     if f.tids.iter().any(|x| x == tid) {
         return true;
     }
-    let n = fold_vi_cached(name);
-    !n.is_empty()
-        && f.keywords.iter().any(|k| {
-            let k = fold_vi_cached(k);
-            !k.is_empty() && n.contains(&k)
-        })
+    if f.keywords.is_empty() {
+        return false;
+    }
+    // Đảm bảo tên + cụm đã có trong bộ đệm, rồi so trực tiếp trên bộ đệm (không cấp phát chuỗi).
+    FOLD_CACHE.with(|c| {
+        {
+            let mut m = c.borrow_mut();
+            if m.len() > 20_000 {
+                m.clear();
+            }
+            for s in std::iter::once(name).chain(f.keywords.iter().map(|k| k.as_str())) {
+                if !m.contains_key(s) {
+                    m.insert(s.to_string(), fold_vi(s));
+                }
+            }
+        }
+        let m = c.borrow();
+        let n = m.get(name).map(|s| s.as_str()).unwrap_or("");
+        !n.is_empty()
+            && f.keywords.iter().any(|k| {
+                let k = m.get(k.as_str()).map(|s| s.as_str()).unwrap_or("");
+                !k.is_empty() && n.contains(k)
+            })
+    })
 }
 
 /// Bật/tắt hội thoại trong thư mục (giữ quy tắc theo tên: bỏ ra = thêm vào danh sách loại trừ).
@@ -324,11 +352,17 @@ pub fn folder_toggle(f: &mut window_state::ChatFolder, tid: &str, name: &str) {
 /// Điểm khớp cho Ctrl+K (cao hơn = tốt hơn, `None` = không khớp). Ưu tiên khớp đầu tên,
 /// đầu một từ, chữ cái đầu các từ ("bmp" → "BV Mỹ Phước"), rồi các ký tự theo thứ tự.
 pub fn quick_match_score(query: &str, name: &str) -> Option<u32> {
-    let q = fold_vi(query);
+    quick_match_score_folded(&fold_vi(query), name)
+}
+
+/// Như `quick_match_score` nhưng truy vấn đã `fold_vi` sẵn (gõ Ctrl+K: fold 1 lần cho cả danh sách)
+/// và tên lấy từ bộ đệm.
+pub fn quick_match_score_folded(q: &str, name: &str) -> Option<u32> {
+    let q = q.to_string();
     if q.is_empty() {
         return Some(1);
     }
-    let n = fold_vi(name);
+    let n = fold_vi_cached(name);
     if n.is_empty() {
         return None;
     }

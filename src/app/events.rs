@@ -1559,7 +1559,7 @@ pub fn handle_chat_event(store: &Entity<AppStore>, payload: Value, cx: &mut App)
                     Some((tname, muted, t_group))
                         if !tname.trim().is_empty()
                             && muted
-                            && system::worktools::mention_snapshot().contains_key(&tid_noti) =>
+                            && system::worktools::mention_for(&tid_noti).is_some() =>
                     {
                         // Nhóm tắt thông báo nhưng mình được @nhắc → vẫn báo.
                         system::notification::notify_mention(system::IncomingMessage {

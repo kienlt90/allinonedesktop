@@ -113,6 +113,8 @@ pub struct WorkHubView {
     // Thống kê
     by_month: bool,
     watched_only: bool,
+    /// Bộ đệm kết quả thống kê: (by_month, watched_only, số dòng, số mẫu theo dõi) → kết quả.
+    stats_cache: Option<((bool, bool, usize, usize), (Vec<StatBucket>, Vec<StatBucket>))>,
 }
 
 impl WorkHubView {
@@ -130,6 +132,7 @@ impl WorkHubView {
             days: Some(90),
             include_mine: false,
             by_month: false,
+            stats_cache: None,
             watched_only: true,
         }
     }
@@ -180,6 +183,7 @@ impl WorkHubView {
                 if let Ok((files, activity, names)) = res {
                     v.files = files;
                     v.activity = activity;
+                    v.stats_cache = None;
                     v.names = names;
                 }
                 cx.notify();
@@ -681,7 +685,15 @@ impl WorkHubView {
             let name = names.get(tid).map(|n| n.0.as_str()).unwrap_or("");
             worktools::is_watched(patterns, name, true)
         };
-        let (threads, periods) = worktools::compute_stats(&self.activity, include, self.by_month);
+        let key = (self.by_month, watched_only, self.activity.len(), patterns.len());
+        let (threads, periods) = match self.stats_cache.as_ref().filter(|(k, _)| *k == key) {
+            Some((_, v)) => v.clone(),
+            None => {
+                let v = worktools::compute_stats(&self.activity, include, self.by_month);
+                self.stats_cache = Some((key, v.clone()));
+                v
+            }
+        };
         let tot = threads.iter().fold(StatBucket::default(), |mut acc, b| {
             acc.requests += b.requests;
             acc.answered += b.answered;

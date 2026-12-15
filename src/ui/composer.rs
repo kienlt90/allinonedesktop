@@ -1228,6 +1228,10 @@ impl ComposerView {
 
     /// AllinOne · (bản nháp, vị trí `/`, chỉ số mẫu khớp) khi đang gõ `/…` và không có popup @mention.
     fn active_template_context(&self, cx: &App) -> Option<(String, usize, Vec<usize>)> {
+        // Đường nhanh khi gõ: không có "/" thì khỏi sao chép bản nháp / tra mẫu / dò @mention.
+        if !self.draft_input.read(cx).value().contains('/') {
+            return None;
+        }
         if self.active_mention_context(cx).is_some() {
             return None;
         }

@@ -176,6 +176,19 @@ pub fn is_stranger_thread(t: &api::Thread) -> bool {
     !t.is_friend && !t.group && !t.oa && !t.cloud && !t.pinned && !t.archived && !t.hidden
 }
 
+/// AllinOne · Khoá bộ đệm danh sách mục (đổi bất kỳ trường nào → dựng lại).
+#[derive(Clone, PartialEq, Debug)]
+pub struct EntriesKey {
+    tab_other: bool,
+    stranger_mode: bool,
+    only_unread: bool,
+    only_groups: bool,
+    active_label: Option<i64>,
+    folder: Option<crate::system::window_state::ChatFolder>,
+    mention_gen: u64,
+    mention_priority: bool,
+}
+
 /// Mục hiển thị trên danh sách hội thoại sidebar (hội thoại lẻ hoặc nhóm Tin nhắn từ người lạ).
 #[derive(Clone, PartialEq, Debug)]
 pub enum SidebarEntry {
@@ -438,6 +451,11 @@ pub struct SidebarView {
     last_search_sync: String,
     last_search_open: bool,
     last_filter_key: (bool, bool, bool, bool, Option<i64>),
+    /// AllinOne · Bộ đệm chống giật: danh sách hội thoại chỉ sao chép / lọc / sắp lại khi dữ liệu
+    /// thật sự đổi (trước đây mỗi lần gõ phím, cuộn hay nhận sự kiện đều sao chép toàn bộ 2–3 lần).
+    threads_cache: Rc<Vec<api::Thread>>,
+    pool_cache: Option<(Option<String>, Rc<Vec<api::Thread>>)>,
+    entries_cache: Option<(EntriesKey, Rc<Vec<SidebarEntry>>)>,
     last_lang: Lang,
     _subscriptions: Vec<Subscription>,
 }
@@ -499,6 +517,9 @@ impl SidebarView {
             last_search_sync: initial_search,
             last_search_open: initial_search_open,
             last_filter_key: (false, false, false, false, None),
+            threads_cache: Rc::new(Vec::new()),
+            pool_cache: None,
+            entries_cache: None,
             last_lang: lang,
             _subscriptions: subscriptions,
         }
@@ -866,7 +887,15 @@ impl SidebarView {
                 s.has_hidden_unread(),
                 s.active.clone(),
                 s.conv_labels.clone(),
-                s.threads.clone(),
+                {
+                    // So sánh bằng (không cấp phát) rẻ hơn nhiều so với sao chép cả danh sách.
+                    if *self.threads_cache != s.threads {
+                        self.threads_cache = Rc::new(s.threads.clone());
+                        self.pool_cache = None;
+                        self.entries_cache = None;
+                    }
+                    self.threads_cache.clone()
+                },
                 s.shell_settings.chat_folders.clone(),
                 s.chat_folder,
             )
@@ -900,11 +929,25 @@ impl SidebarView {
 
         // Chuẩn Zalo gốc: hội thoại đã ẩn KHÔNG BAO GIỜ hiện trong danh sách sidebar,
         // chỉ hiện hội thoại có hoạt động thực sự (ghim / chưa đọc / Cloud / có tin cuối / đang mở).
-        let visible_pool: Vec<api::Thread> = all_threads
-            .iter()
-            .filter(|th| !th.hidden && is_active_conversation(th, active_id.as_deref()))
-            .cloned()
-            .collect();
+        let visible_pool: Rc<Vec<api::Thread>> = match self
+            .pool_cache
+            .as_ref()
+            .filter(|(aid, _)| *aid == active_id)
+        {
+            Some((_, p)) => p.clone(),
+            None => {
+                let p: Rc<Vec<api::Thread>> = Rc::new(
+                    all_threads
+                        .iter()
+                        .filter(|th| !th.hidden && is_active_conversation(th, active_id.as_deref()))
+                        .cloned()
+                        .collect(),
+                );
+                self.pool_cache = Some((active_id.clone(), p.clone()));
+                self.entries_cache = None;
+                p
+            }
+        };
 
         let unread_prior: i64 = visible_pool
             .iter()
@@ -1630,17 +1673,35 @@ impl SidebarView {
         let body: AnyElement = if in_search_mode {
             self.render_search_results(q, search_scope, &all_threads, &label_color_map, pal, lang, cx)
         } else {
-            let entries = if let Some(f) = active_folder.and_then(|i| folders.get(i)).filter(|_| !stranger_mode) {
-                folder_entries(&visible_pool, f, only_unread, only_groups, active_label)
-            } else {
-                build_sidebar_entries(
-                    &visible_pool,
-                    tab_other,
-                    stranger_mode,
-                    only_unread,
-                    only_groups,
-                    active_label,
-                )
+            let folder_sel = active_folder.and_then(|i| folders.get(i)).filter(|_| !stranger_mode);
+            let ekey = EntriesKey {
+                tab_other,
+                stranger_mode,
+                only_unread,
+                only_groups,
+                active_label,
+                folder: folder_sel.cloned(),
+                mention_gen: crate::system::worktools::mention_gen(),
+                mention_priority: crate::system::window_state::with_settings(|c| c.mention_priority),
+            };
+            let entries: Rc<Vec<SidebarEntry>> = match self.entries_cache.as_ref().filter(|(k, _)| *k == ekey) {
+                Some((_, e)) => e.clone(),
+                None => {
+                    let e = Rc::new(if let Some(f) = folder_sel {
+                        folder_entries(&visible_pool, f, only_unread, only_groups, active_label)
+                    } else {
+                        build_sidebar_entries(
+                            &visible_pool,
+                            tab_other,
+                            stranger_mode,
+                            only_unread,
+                            only_groups,
+                            active_label,
+                        )
+                    });
+                    self.entries_cache = Some((ekey, e.clone()));
+                    e
+                }
             };
 
             let mut list_col = div().flex_1().min_h_0().w_full().flex().flex_col();
@@ -1700,7 +1761,7 @@ impl SidebarView {
                 list_col = list_col.child(empty_el);
             } else {
                 let item_count = entries.len();
-                let entries_rc = Rc::new(entries);
+                let entries_rc = entries.clone();
                 let labels_rc = Rc::new(label_color_map);
                 let store_for_list = self.store.clone();
                 let active_for_list = active_id.clone();

@@ -126,7 +126,8 @@ impl SplitPaneView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal.accent_fg)
                     .child(if m.sender.trim().is_empty() {
-                        api::user_name_of(&m.sender_uid)
+                        // Không tra DB trên luồng giao diện: hiện uid rút gọn khi thiếu tên.
+                        format!("#{}", m.sender_uid.chars().rev().take(4).collect::<String>().chars().rev().collect::<String>())
                     } else {
                         m.sender.clone()
                     }),
@@ -227,11 +228,7 @@ impl Render for SplitPaneView {
         }
         let (name, avatar, is_group) = match thread.as_ref() {
             Some(th) => (th.name.clone(), th.avatar.clone(), th.group),
-            None => (
-                api::thread_name_from_db(&split.tid).unwrap_or_else(|| split.tid.clone()),
-                String::new(),
-                false,
-            ),
+            None => (split.tid.clone(), String::new(), false),
         };
 
         let head_btn = |id: &'static str, ic: IconKind, tip_vi: &'static str| {
@@ -339,7 +336,8 @@ impl Render for SplitPaneView {
                     .child(split.error.clone()),
             );
         }
-        let start = split.msgs.len().saturating_sub(150);
+        // Khung phụ chỉ vẽ 80 tin gần nhất (vẽ lại theo mọi thay đổi của app → giữ nhẹ).
+        let start = split.msgs.len().saturating_sub(80);
         let msgs: Vec<&api::Message> = split.msgs[start..].iter().filter(|m| !m.hidden).collect();
         for (i, m) in msgs.iter().enumerate() {
             let prev = if i > 0 { Some(msgs[i - 1]) } else { None };

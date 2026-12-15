@@ -179,11 +179,12 @@ impl QuickSwitchView {
     fn compute_items(&self, q: &str, cx: &Context<Self>) -> Vec<Item> {
         let s = self.store.read(cx);
         let lang = s.lang();
+        let qf = worktools::fold_vi(q);
         let mut scored: Vec<(u32, &api::Thread)> = s
             .threads
             .iter()
             .filter(|th| !th.hidden && !th.name.trim().is_empty())
-            .filter_map(|th| worktools::quick_match_score(q, &th.name).map(|sc| (sc, th)))
+            .filter_map(|th| worktools::quick_match_score_folded(&qf, &th.name).map(|sc| (sc, th)))
             .collect();
         if q.trim().is_empty() {
             // Trống: chưa đọc trước, rồi gần đây nhất.
