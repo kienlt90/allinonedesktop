@@ -333,7 +333,7 @@ pub fn quick_match_score(query: &str, name: &str) -> Option<u32> {
     if n.starts_with(&q) {
         return Some(800);
     }
-    if n.split(' ').any(|w| w.starts_with(&q)) {
+    if n.contains(&format!(" {q}")) {
         return Some(600);
     }
     if n.contains(&q) {
