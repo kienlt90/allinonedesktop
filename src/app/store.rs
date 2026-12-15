@@ -161,6 +161,8 @@ pub struct AppStore {
     pub redact_target: Option<String>,
     /// AllinOne · Modal "Công việc": `Some(0)` = Kho file, `Some(1)` = Thống kê.
     pub work_hub_tab: Option<u8>,
+    /// AllinOne · Yêu cầu mở ô đổi tên (nhóm) / tên gợi nhớ (người dùng) trong khung Thông tin.
+    pub info_rename_request: bool,
     /// Mở modal Quản lý tương tác (`Some(0)` = Bạn bè, `Some(1)` = Nhóm).
     pub contact_manager_open: Option<usize>,
     pub sync_msg: String,
@@ -395,6 +397,7 @@ impl AppStore {
             storage_modal_open: false,
             redact_target: None,
             work_hub_tab: None,
+            info_rename_request: false,
             contact_manager_open: None,
             sync_msg: String::new(),
             sync_progress: SyncProgress::default(),

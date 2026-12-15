@@ -1454,6 +1454,40 @@ impl Render for InfoPanelView {
         };
         let can_edit_group = !group_matched || is_admin || !group.settings.block_name;
 
+        // AllinOne · Mở thẳng ô đổi tên khi chọn "Đổi tên" từ menu chuột phải danh sách hội thoại.
+        if self.store.read(cx).info_rename_request {
+            let allowed = (is_group && can_edit_group) || (!is_group && !is_oa && !is_cloud);
+            let nm = thread.name.clone();
+            if allowed {
+                if is_group {
+                    self.group_name_input
+                        .update(cx, |inp, cx| inp.set_value(nm.clone(), window, cx));
+                } else {
+                    self.alias_input
+                        .update(cx, |inp, cx| inp.set_value(nm.clone(), window, cx));
+                }
+                self.editing_name = true;
+            }
+            let denied_msg = crate::i18n::t(
+                lang,
+                "Bạn không có quyền đổi tên nhóm này (chỉ trưởng/phó nhóm)",
+                "You can't rename this group (admins only)",
+            );
+            self.store.update(cx, |s, cx| {
+                s.info_rename_request = false;
+                if allowed {
+                    if is_group {
+                        s.group_name_draft = nm.clone();
+                    } else {
+                        s.alias = nm.clone();
+                    }
+                } else {
+                    s.show_toast(denied_msg, true, cx);
+                }
+                cx.notify();
+            });
+        }
+
         // --- Header trên cùng (58px khớp chiều cao Chat header) ---
         let st_close = self.store.clone();
         let top_header = div()

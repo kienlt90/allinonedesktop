@@ -1100,10 +1100,11 @@ pub fn render_thread_context_menu(
     };
 
     let mw = 248.0;
-    let est_h = if labels.is_empty() { 340.0 } else { 408.0 };
+    let can_rename = !thread.oa && !thread.cloud;
+    let est_h = if labels.is_empty() { 340.0 } else { 408.0 } + if can_rename { 36.0 } else { 0.0 };
     let (mx, my) = clamp_popover_pos(raw_x + 2.0, raw_y + 2.0, mw, est_h, vp);
 
-    let mute_row_idx = if labels.is_empty() { 3 } else { 5 };
+    let mute_row_idx = if labels.is_empty() { 3 } else { 5 } + usize::from(can_rename);
     let mute_sub_w = 224.0;
     let mute_sub_h = menu_h(4, 0);
     let (sub_x, sub_y, _) = clamp_submenu_pos(
@@ -1152,6 +1153,36 @@ pub fn render_thread_context_menu(
             move |_, cx| {
                 close_thread_menu(&st, cx);
                 social_actions::conv_for_thread(st.clone(), tid_p.clone(), "pin", !pinned, cx);
+            },
+        ));
+    }
+
+    // AllinOne · Đổi tên nhóm / Đặt tên gợi nhớ → mở khung Thông tin ở chế độ sửa tên.
+    if can_rename {
+        let st = store.clone();
+        let tid_r = tid.clone();
+        let is_group = thread.group;
+        panel = panel.child(ctx_row(
+            "tctx-rename",
+            IconKind::Edit,
+            if is_group {
+                t(lang, "Đổi tên nhóm", "Rename group")
+            } else {
+                t(lang, "Đặt tên gợi nhớ", "Set nickname")
+            },
+            false,
+            false,
+            false,
+            pal,
+            Some(make_close_mute(store.clone())),
+            move |_, cx| {
+                close_thread_menu(&st, cx);
+                chat_actions::select_thread(st.clone(), tid_r.clone(), cx);
+                st.update(cx, |s, cx| {
+                    s.show_info = true;
+                    s.info_rename_request = true;
+                    cx.notify();
+                });
             },
         ));
     }
