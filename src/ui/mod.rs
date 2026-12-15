@@ -94,23 +94,35 @@ pub struct RootShell {
 
 impl RootShell {
     pub fn new(store: Entity<AppStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // AllinOne · Làm mới danh sách hội thoại mỗi 20 giây khi có nhóm đang chờ trả lời, để nhãn
-        // "⏳ 18'" và hiệu ứng nhấp nháy đỏ (quá hạn) tự cập nhật dù không có tin mới.
+        let focus_handle = cx.focus_handle();
+
+        let sidebar = cx.new(|cx| sidebar::SidebarView::new(store.clone(), window, cx));
+        // AllinOne · Nhịp làm mới danh sách hội thoại cho nhãn "⏳ 18'" và nhấp nháy đỏ (quá hạn):
+        // chỉ vẽ lại khung danh sách (không phải cả app) — 700 ms khi có nhóm quá hạn, 20 giây khi
+        // chỉ đang chờ; không có gì thì không vẽ lại.
         {
-            let st_tick = store.clone();
-            cx.spawn(async move |_weak, cx| loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(20))
-                    .await;
-                if crate::system::worktools::pending_count() > 0 {
-                    let _ = st_tick.update(cx, |_, cx| cx.notify());
+            let sb = sidebar.downgrade();
+            cx.spawn(async move |_weak, cx| {
+                let mut last_slow = std::time::Instant::now();
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(700))
+                        .await;
+                    let overdue = crate::system::worktools::any_overdue();
+                    let slow_due = last_slow.elapsed() >= std::time::Duration::from_secs(20)
+                        && crate::system::worktools::pending_count() > 0;
+                    if overdue || slow_due {
+                        if slow_due {
+                            last_slow = std::time::Instant::now();
+                        }
+                        if sb.update(cx, |_, cx| cx.notify()).is_err() {
+                            break;
+                        }
+                    }
                 }
             })
             .detach();
         }
-        let focus_handle = cx.focus_handle();
-
-        let sidebar = cx.new(|cx| sidebar::SidebarView::new(store.clone(), window, cx));
         let chat = cx.new(|cx| chat::ChatPaneView::new(store.clone(), window, cx));
         let composer = cx.new(|cx| composer::ComposerView::new(store.clone(), window, cx));
         let picker = cx.new(|cx| picker::PickerView::new(store.clone(), window, cx));

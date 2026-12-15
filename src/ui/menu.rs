@@ -172,7 +172,12 @@ pub fn menu_items(ctx: &MenuCtx) -> Vec<&'static str> {
         }
         return out;
     }
-    let mut out = vec!["copy", "select"];
+    // AllinOne · "Trả lời" đứng đầu menu chuột phải (bản gốc chỉ có ở thanh nút khi rê chuột).
+    let mut out = if ctx.pending {
+        vec!["copy", "select"]
+    } else {
+        vec!["reply", "copy", "select"]
+    };
     if ctx.poll.is_some() {
         out.push("copypoll");
     }
@@ -3385,10 +3390,11 @@ mod tests {
             ..Default::default()
         };
         let items = menu_items(&ctx);
-        for req in ["copy", "select", "pin", "star", "detail", "more", "delete"] {
+        for req in ["reply", "copy", "select", "pin", "star", "detail", "more", "delete"] {
             assert!(items.contains(&req), "missing {req}");
         }
-        for dedup in ["reply", "forward", "react"] {
+        assert_eq!(items[0], "reply");
+        for dedup in ["forward", "react"] {
             assert!(!items.contains(&dedup), "should not duplicate {dedup}");
         }
         assert!(more_items(&ctx).contains(&"remind"));

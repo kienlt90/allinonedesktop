@@ -650,6 +650,14 @@ fn settings_mutex() -> &'static std::sync::Mutex<ShellSettings> {
     })
 }
 
+/// Đọc 1 giá trị cài đặt mà không clone cả cấu trúc (dùng trong vòng vẽ giao diện).
+pub fn with_settings<R>(f: impl FnOnce(&ShellSettings) -> R) -> R {
+    match settings_mutex().lock() {
+        Ok(s) => f(&s),
+        Err(_) => f(&ShellSettings::default()),
+    }
+}
+
 pub fn settings() -> ShellSettings {
     settings_mutex()
         .lock()

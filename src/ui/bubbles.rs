@@ -6459,6 +6459,25 @@ fn set_hovered_link(key: &str, part_idx: usize, hovered: bool) -> bool {
     }
 }
 
+/// Đổi nhãn `@Tên` của từng mention sang tên mình đặt (nếu có); `@All` giữ nguyên.
+fn localize_mention_labels(
+    segs: Vec<MentionSegment>,
+    name_for: impl Fn(&str) -> Option<String>,
+) -> Vec<MentionSegment> {
+    segs.into_iter()
+        .map(|seg| match seg {
+            MentionSegment::Mention { text, uid, is_all } if !is_all && !uid.is_empty() && uid != "-1" => {
+                let text = match name_for(&uid) {
+                    Some(n) => format!("@{n}"),
+                    None => text,
+                };
+                MentionSegment::Mention { text, uid, is_all }
+            }
+            other => other,
+        })
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_mention_rich_text(
     store: &Entity<AppStore>,
@@ -6477,6 +6496,18 @@ fn render_mention_rich_text(
     } else {
         let s = store.read(cx);
         split_mentions(text, mentions, &s.group_info.members)
+    };
+    // AllinOne · @tag hiện theo tên gợi nhớ mình đặt (tên hội thoại 1-1 với người đó trên danh
+    // sách), thay vì tên người gửi gõ lúc tag. Không có hội thoại 1-1 thì giữ nguyên.
+    let segs = {
+        let s = store.read(cx);
+        localize_mention_labels(segs, |uid| {
+            s.threads
+                .iter()
+                .find(|th| th.id == uid && !th.group && !th.oa && !th.cloud)
+                .map(|th| th.name.trim().to_string())
+                .filter(|n| !n.is_empty() && n != uid)
+        })
     };
     let has_mention = segs
         .iter()
@@ -6764,6 +6795,27 @@ mod tests {
         assert_eq!(q.owner_id, "100001");
         assert_eq!(q.msg_id, "m99");
         assert!(!q.msg.is_empty());
+    }
+
+    #[test]
+    fn mention_labels_use_my_alias_when_known() {
+        let segs = vec![
+            MentionSegment::Text("Chào ".into()),
+            MentionSegment::Mention { text: "@Minh Hải".into(), uid: "1001".into(), is_all: false },
+            MentionSegment::Mention { text: "@Lan".into(), uid: "1002".into(), is_all: false },
+            MentionSegment::Mention { text: "@All".into(), uid: "-1".into(), is_all: true },
+        ];
+        let out = localize_mention_labels(segs, |uid| {
+            (uid == "1001").then(|| "Anh Hải IT BV Mỹ Phước".to_string())
+        });
+        let labels: Vec<String> = out
+            .iter()
+            .filter_map(|s| match s {
+                MentionSegment::Mention { text, .. } => Some(text.clone()),
+                MentionSegment::Text(_) => None,
+            })
+            .collect();
+        assert_eq!(labels, vec!["@Anh Hải IT BV Mỹ Phước", "@Lan", "@All"]);
     }
 
     #[test]

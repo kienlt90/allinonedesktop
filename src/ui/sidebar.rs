@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AsyncApp, BoxShadow, Context, ElementId, Entity, Focusable, FontWeight, Hsla,
+    AnyElement, App, AsyncApp, BoxShadow, Context, ElementId, Entity, Focusable, FontWeight, Hsla,
     ImageSource, MouseButton, ObjectFit, ScrollStrategy, SharedString, Subscription,
     ScrollHandle, UniformListScrollHandle, WeakEntity, Window, div, img, point, px, relative,
     uniform_list,
@@ -208,7 +208,7 @@ pub fn folder_entries(
         .collect();
     rows.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.last_ts.cmp(&a.last_ts)));
     let entries: Vec<SidebarEntry> = rows.into_iter().map(SidebarEntry::Thread).collect();
-    if !crate::system::window_state::settings().mention_priority {
+    if !crate::system::window_state::with_settings(|c| c.mention_priority) {
         return entries;
     }
     let ment = crate::system::worktools::mention_snapshot();
@@ -239,7 +239,7 @@ pub fn build_sidebar_entries(
         only_groups,
         active_label,
     );
-    if !crate::system::window_state::settings().mention_priority {
+    if !crate::system::window_state::with_settings(|c| c.mention_priority) {
         return entries;
     }
     let ment = crate::system::worktools::mention_snapshot();
@@ -1378,15 +1378,60 @@ impl SidebarView {
             head = head.child(tabs_row);
 
             // AllinOne · Thư mục chat: chip lọc theo đơn vị (Bệnh viện, TTYT…).
-            if !stranger_mode && !folders.is_empty() {
+            // Hàng chip xuống dòng (không cuộn ngang) để thư mục nào cũng thấy; đầu hàng là
+            // chip "Chưa đọc" bật/tắt nhanh bộ lọc chưa đọc.
+            if !stranger_mode {
                 let mut row = div()
                     .id("folder-chip-row")
                     .w_full()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(5.0))
-                    .pt(px(2.0))
-                    .overflow_x_scroll();
+                    .pt(px(2.0));
+                {
+                    let n_unread_conv = visible_pool
+                        .iter()
+                        .filter(|th| th.unread > 0 && !th.muted)
+                        .count() as i64;
+                    let on = only_unread;
+                    let st_u = self.store.clone();
+                    let mut chip = div()
+                        .id("chip-only-unread")
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .px(px(8.0))
+                        .py(px(3.5))
+                        .rounded_full()
+                        .bg(if on { pal.accent_soft } else { pal.surface2 })
+                        .border_1()
+                        .border_color(if on { pal.accent } else { pal.border })
+                        .text_size(px(11.5))
+                        .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                        .text_color(if on { pal.accent_fg } else { pal.text2 })
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(pal.surface3))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            st_u.update(cx, |s, cx| {
+                                s.only_unread = !s.only_unread;
+                                cx.notify();
+                            });
+                        })
+                        .child(icon(IconKind::Bell, 11.0, if on { pal.accent_fg } else { pal.muted }))
+                        .child(t(lang, "Chưa đọc", "Unread"));
+                    if n_unread_conv > 0 {
+                        chip = chip.child(count_badge(
+                            format_tab_unread(n_unread_conv),
+                            pal.badge,
+                            hex(0xffffff),
+                            true,
+                        ));
+                    }
+                    row = row.child(chip);
+                }
                 for (i, f) in folders.iter().enumerate() {
                     let on = active_folder == Some(i);
                     let unread: i64 = visible_pool
@@ -4713,7 +4758,8 @@ fn render_thread_row(
         && matches!(thread.presence.as_str(), "online" | "1");
     let has_unread = thread.unread > 0 && !active;
     // AllinOne · Nhóm đang chờ mình trả lời (Cảnh báo chờ trả lời): cam = đang chờ, đỏ nhấp nháy = quá hạn.
-    let waiting = crate::system::worktools::pending_snapshot().get(&tid).copied();
+    let waiting = crate::system::worktools::pending_for(&tid);
+    let blink = crate::system::worktools::blink_on();
 
     let avatar_el = render_thread_avatar(store, thread, is_online, pal, cx);
     let st_profile = store.clone();
@@ -4827,7 +4873,7 @@ fn render_thread_row(
     if thread.hidden {
         sub_row = sub_row.child(icon(IconKind::EyeOff, 12.0, pal.amber));
     }
-    if let Some((n_ment, _)) = crate::system::worktools::mention_snapshot().get(&tid).copied() {
+    if let Some((n_ment, _)) = crate::system::worktools::mention_for(&tid) {
         let lbl = if n_ment > 1 { format!("@ {n_ment}") } else { "@".to_string() };
         sub_row = sub_row.child(
             div()
@@ -4852,18 +4898,8 @@ fn render_thread_row(
             .text_color(hex(0xffffff))
             .bg(if overdue { hex(0xe5383b) } else { hex(0xf08c2e) })
             .child(lbl);
-        if overdue {
-            sub_row = sub_row.child(pill.with_animation(
-                SharedString::from(format!("{id_prefix}-wait-{tid}")),
-                Animation::new(Duration::from_millis(1100)).repeat(),
-                |el, delta| {
-                    let wave = (delta * std::f32::consts::PI).sin();
-                    el.opacity(0.35 + 0.65 * wave)
-                },
-            ));
-        } else {
-            sub_row = sub_row.child(pill);
-        }
+        // Nhấp nháy theo nhịp đồng hồ (RootShell vẽ lại danh sách mỗi 700 ms khi có nhóm quá hạn).
+        sub_row = sub_row.child(if overdue && !blink { pill.opacity(0.4) } else { pill });
     }
     if has_unread {
         let unread_label = format_unread_pill(thread.unread);
@@ -4997,14 +5033,7 @@ fn render_thread_row(
                             .flex_shrink_0()
                             .rounded(px(2.0))
                             .bg(hex(0xe5383b))
-                            .with_animation(
-                                SharedString::from(format!("{id_prefix}-wbar-{tid}")),
-                                Animation::new(Duration::from_millis(1100)).repeat(),
-                                |el, delta| {
-                                    let wave = (delta * std::f32::consts::PI).sin();
-                                    el.opacity(0.25 + 0.75 * wave)
-                                },
-                            ),
+                            .opacity(if blink { 1.0 } else { 0.25 }),
                     )
                 })
                 .child(avatar_btn)

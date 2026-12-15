@@ -243,6 +243,11 @@ pub fn mention_clear(thread_id: &str) {
     }
 }
 
+/// Tra nhanh 1 hội thoại (dùng khi vẽ từng dòng danh sách — không clone cả bảng).
+pub fn mention_for(thread_id: &str) -> Option<(u32, i64)> {
+    mentions().lock().ok().and_then(|m| m.get(thread_id).copied())
+}
+
 /// thread_id → (số lần được @nhắc chưa xem, ts mới nhất).
 pub fn mention_snapshot() -> HashMap<String, (u32, i64)> {
     mentions().lock().map(|m| m.clone()).unwrap_or_default()
@@ -293,10 +298,10 @@ pub fn folder_contains(f: &window_state::ChatFolder, tid: &str, name: &str) -> b
     if f.tids.iter().any(|x| x == tid) {
         return true;
     }
-    let n = fold_vi(name);
+    let n = fold_vi_cached(name);
     !n.is_empty()
         && f.keywords.iter().any(|k| {
-            let k = fold_vi(k);
+            let k = fold_vi_cached(k);
             !k.is_empty() && n.contains(&k)
         })
 }
@@ -360,6 +365,58 @@ pub fn pending_snapshot() -> HashMap<String, (i64, bool)> {
         .lock()
         .map(|t| t.snapshot(&cfg, now_ms()))
         .unwrap_or_default()
+}
+
+thread_local! {
+    /// Bản chụp "chờ trả lời" dùng chung cho cả khung hình vẽ danh sách, làm mới tối đa 1 lần/giây
+    /// (trước đây mỗi dòng tự khoá + clone cài đặt → giật khi cuộn / nhấp nháy).
+    static PENDING_CACHE: std::cell::RefCell<(i64, HashMap<String, (i64, bool)>)> =
+        std::cell::RefCell::new((0, HashMap::new()));
+    static FOLD_CACHE: std::cell::RefCell<HashMap<String, String>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+fn with_pending_cache<R>(f: impl FnOnce(&HashMap<String, (i64, bool)>) -> R) -> R {
+    PENDING_CACHE.with(|c| {
+        let now = now_ms();
+        let mut c = c.borrow_mut();
+        if now - c.0 > 1000 || now < c.0 {
+            c.1 = pending_snapshot();
+            c.0 = now;
+        }
+        f(&c.1)
+    })
+}
+
+/// (bắt đầu chờ, đã quá hạn) của 1 hội thoại — bản đệm 1 giây.
+pub fn pending_for(thread_id: &str) -> Option<(i64, bool)> {
+    with_pending_cache(|m| m.get(thread_id).copied())
+}
+
+/// Có nhóm nào quá hạn chờ trả lời không (để bật nhịp nhấp nháy).
+pub fn any_overdue() -> bool {
+    with_pending_cache(|m| m.values().any(|v| v.1))
+}
+
+/// Nhịp nhấp nháy đỏ (đổi pha mỗi 700 ms) — vẽ lại theo đồng hồ thay vì hoạt ảnh 60 khung/giây.
+pub fn blink_on() -> bool {
+    (now_ms() / 700) % 2 == 0
+}
+
+/// `fold_vi` có đệm (tên hội thoại/cụm từ lặp lại mỗi lần vẽ danh sách).
+pub fn fold_vi_cached(s: &str) -> String {
+    FOLD_CACHE.with(|c| {
+        if let Some(v) = c.borrow().get(s) {
+            return v.clone();
+        }
+        let v = fold_vi(s);
+        let mut m = c.borrow_mut();
+        if m.len() > 20_000 {
+            m.clear();
+        }
+        m.insert(s.to_string(), v.clone());
+        v
+    })
 }
 
 pub fn pending_count() -> usize {
